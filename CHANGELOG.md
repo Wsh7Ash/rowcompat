@@ -37,6 +37,9 @@ First release.
 - 109 tests, including invariants that require a certified proposal to accept
   every previously valid record and a CSV export to produce the same counts as
   JSON Lines.
+- Pair schemas are built once per scan rather than once per record, and the
+  validator memo is bounded, so a dataset where many records need pair
+  attribution does not rebuild the same schema or grow memory without limit.
 
 ### Fixed during development
 

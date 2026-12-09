@@ -176,7 +176,8 @@ bash scripts/demo.sh
 | Unit tests | **109 passed**, 0 failed |
 | `ruff check` | clean |
 | `demo` | exit 0, proposal certified |
-| 5,001-record scan | 1.63 s |
+| 5,001-record scan | 1.34 s |
+| 2,000 records all needing pair attribution | 15.1 s |
 | CSV export of the example | identical counts and retained set to JSONL |
 
 The suite covers the validator subset (including the refusal paths), diff

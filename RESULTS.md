@@ -90,11 +90,16 @@ give up a real tightening for nothing.
 
 | Input | Time |
 |---|---|
-| 5,001 records, 10 changes, 1 breaking | 1.63 s |
+| 5,001 records, 10 changes, 1 breaking | 1.34 s |
+| 2,000 records, every one needing pair attribution | 15.1 s |
 | JSON report render of that result | < 0.001 s |
 
 The pair search dominates when many records need it; the bundled example needs
-it for two records.
+it for two records. The first measurement of the 2,000-record case was 35.9 s:
+the pair schemas were rebuilt for every record even though a pair of reverts
+produces the same schema each time. Building each pair once brought it to
+15.1 s (2.4×) with byte-identical output. The remaining cost is validation, not
+schema construction.
 
 ## CSV parity
 

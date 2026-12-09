@@ -34,6 +34,11 @@ CLASSIFICATIONS = (VALID_BOTH, VALID_OLD_ONLY, VALID_NEW_ONLY, INVALID_BOTH)
 _PAIR_SEARCH_LIMIT = 14
 _FIX_ITERATION_LIMIT = 50
 
+# The proposal search builds a fresh schema object for every candidate revert of
+# every failing record, so an unbounded memo would grow with the dataset. The
+# cache is keyed by object identity and holds a strong reference, which keeps the
+# id from being reused; clearing it only costs a rebuild.
+_VALIDATOR_CACHE_LIMIT = 512
 _VALIDATOR_CACHE: dict[int, tuple[Any, Validator]] = {}
 
 
@@ -110,6 +115,11 @@ def scan(
         except SchemaError:
             continue
 
+    # A pair of reverts produces the same schema for every record, so the pair
+    # schemas are built once and reused. Rebuilding them per record made the
+    # pair search the dominant cost on datasets where many records break.
+    pair_revert: dict[tuple[str, str], Any] = {}
+
     counts = {name: 0 for name in CLASSIFICATIONS}
     old_pass_records: list[tuple[int, Mapping[str, Any]]] = []
     examples: list[dict] = []
@@ -127,7 +137,7 @@ def scan(
         elif old_ok:
             counts[VALID_OLD_ONLY] += 1
             old_pass_records.append((line, record))
-            cause = _attribute(record, candidates, single_revert)
+            cause = _attribute(record, candidates, single_revert, pair_revert)
             methods[cause.method] += 1
             if cause.change_ids:
                 attribution[cause.change_ids[0]]["primary"] += 1
@@ -176,6 +186,8 @@ def _validator_for(schema: Any) -> Validator:
     if cached is not None and cached[0] is schema:
         return cached[1]
     validator = Validator(schema)
+    if len(_VALIDATOR_CACHE) > _VALIDATOR_CACHE_LIMIT:
+        _VALIDATOR_CACHE.clear()
     _VALIDATOR_CACHE[key] = (schema, validator)
     return validator
 
@@ -195,6 +207,7 @@ def _attribute(
     record: Mapping[str, Any],
     candidates: list[Change],
     single_revert: dict[str, Any],
+    pair_revert: dict[tuple[str, str], Any],
 ) -> Attribution:
     sufficient = [
         change.cid
@@ -206,15 +219,19 @@ def _attribute(
 
     if 1 < len(candidates) <= _PAIR_SEARCH_LIMIT:
         for left, right in itertools.combinations(candidates, 2):
-            first = single_revert.get(left.cid)
-            second = single_revert.get(right.cid)
-            if first is None or second is None:
-                continue
-            try:
-                combined = apply_revert(first, right)
-            except SchemaError:
-                continue
-            if _validates(combined, record):
+            key = (left.cid, right.cid)
+            if key not in pair_revert:
+                first = single_revert.get(left.cid)
+                second = single_revert.get(right.cid)
+                combined = None
+                if first is not None and second is not None:
+                    try:
+                        combined = apply_revert(first, right)
+                    except SchemaError:
+                        combined = None
+                pair_revert[key] = combined
+            combined = pair_revert[key]
+            if combined is not None and _validates(combined, record):
                 return Attribution(sorted([left.cid, right.cid], key=_order), "two-change")
 
     return Attribution([], "unattributed")

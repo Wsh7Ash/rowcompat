@@ -135,10 +135,16 @@ Let `n` be records and `c` the number of candidate changes.
   pairs, only for records that need them.
 - Proposal: at most `c` relaxation rounds, each costing `O(n · c)` validations.
 
-Measured: 5,001 records against the bundled 10-change migration in 1.63 s on
-Python 3.13. The pair search is the dominant cost when many records need it,
-which is why it is bounded and why the bound is documented rather than silently
-raised.
+Measured: 5,001 records against the bundled 10-change migration in 1.34 s on
+Python 3.13; 2,000 records that all need pair attribution in 15.1 s. The pair
+search is the dominant cost when many records need it, which is why it is
+bounded, why the bound is documented rather than silently raised, and why each
+pair schema is built once per scan rather than once per record.
+
+The validator memo is keyed by object identity and holds a strong reference, so
+an id cannot be reused while the entry lives. It is cleared past 512 entries,
+because the proposal search creates a fresh schema object per candidate revert
+and an unbounded memo would grow with the dataset.
 
 ## Determinism
 
