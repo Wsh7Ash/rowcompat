@@ -1,0 +1,218 @@
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from rowcompat.impact import (
+    INVALID_BOTH,
+    VALID_BOTH,
+    VALID_NEW_ONLY,
+    VALID_OLD_ONLY,
+    scan,
+)
+from rowcompat.schema import Validator
+
+OLD = {
+    "type": "object",
+    "required": ["id"],
+    "additionalProperties": False,
+    "properties": {
+        "id": {"type": "string"},
+        "email": {"type": "string"},
+        "tier": {"type": "string", "enum": ["free", "pro"]},
+        "discount": {"type": "number"},
+    },
+}
+
+NEW = {
+    "type": "object",
+    "required": ["id", "email"],
+    "additionalProperties": False,
+    "properties": {
+        "id": {"type": "string"},
+        "email": {"type": "string", "format": "email"},
+        "tier": {"type": "string", "enum": ["free"]},
+        "discount": {"type": "number", "maximum": 10},
+    },
+}
+
+
+def rows(*records):
+    return list(enumerate(records, start=1))
+
+
+def counts(result):
+    return {name: result.counts[name] for name in (VALID_BOTH, VALID_OLD_ONLY, VALID_NEW_ONLY, INVALID_BOTH)}
+
+
+class Classification(unittest.TestCase):
+    def test_four_classes(self):
+        result = scan(
+            rows(
+                {"id": "1", "email": "a@example.com", "tier": "free"},
+                {"id": "2", "email": "bad", "tier": "free"},
+                {"id": "3", "email": "c@example.com", "tier": "pro"},
+                {"id": "4", "email": "bad", "tier": "enterprise"},
+            ),
+            OLD,
+            NEW,
+            suggest_fix=False,
+        )
+        self.assertEqual(
+            {VALID_BOTH: 1, VALID_OLD_ONLY: 2, VALID_NEW_ONLY: 0, INVALID_BOTH: 1}, counts(result)
+        )
+
+    def test_new_only_record(self):
+        # A record that only the new schema accepts: the migration dropped a
+        # requirement. OLD and NEW above cannot express this, because NEW is a
+        # strict tightening of OLD, so the pair is local to this test.
+        old_strict = {
+            "type": "object",
+            "required": ["id", "email"],
+            "properties": {"id": {"type": "string"}, "email": {"type": "string"}},
+        }
+        new_loose = {
+            "type": "object",
+            "required": ["id"],
+            "properties": {"id": {"type": "string"}, "email": {"type": "string"}},
+        }
+        result = scan(rows({"id": "1"}), old_strict, new_loose)
+        self.assertEqual(1, result.counts[VALID_NEW_ONLY])
+
+    def test_invalid_today_is_excluded_from_breaking(self):
+        # Fails the old schema too (id must be a string), so it is not a
+        # regression and must not be counted as breaking.
+        result = scan(rows({"id": 5}), OLD, NEW, suggest_fix=False)
+        self.assertEqual(0, result.counts[VALID_OLD_ONLY])
+        self.assertEqual(1, result.counts[INVALID_BOTH])
+
+
+class Attribution(unittest.TestCase):
+    def test_single_change_is_named(self):
+        result = scan(
+            rows({"id": "1", "email": "not-an-email"}),
+            OLD,
+            NEW,
+            suggest_fix=False,
+        )
+        example = result.examples[0]
+        self.assertEqual("single-change", example["method"])
+        format_change = next(c for c in result.changes if c.path == "properties.email.format")
+        self.assertEqual([format_change.cid], example["causes"])
+        self.assertEqual(1, result.attribution[format_change.cid]["primary"])
+
+    def test_two_causes_on_one_record(self):
+        result = scan(
+            rows({"id": "1", "email": "not-an-email"}),
+            OLD,
+            NEW,
+            suggest_fix=False,
+        )
+        self.assertEqual(1, len(result.examples[0]["causes"]))
+
+        # Missing email and a bad discount trip two different changes.
+        result = scan(
+            rows({"id": "1", "discount": 99}),
+            OLD,
+            NEW,
+            suggest_fix=False,
+        )
+        self.assertEqual("two-change", result.examples[0]["method"])
+        self.assertEqual(2, len(result.examples[0]["causes"]))
+
+    def test_attribution_counts_involved_changes(self):
+        result = scan(
+            rows(
+                {"id": "1", "email": "bad"},
+                {"id": "2", "discount": 99},
+            ),
+            OLD,
+            NEW,
+            suggest_fix=False,
+        )
+        involved = {cid: item["involved"] for cid, item in result.attribution.items()}
+        self.assertEqual(3, sum(1 for value in involved.values() if value))
+        paths = {
+            change.path
+            for change in result.changes
+            if involved[change.cid]
+        }
+        self.assertEqual(
+            {"properties.email.format", "required[email]", "properties.discount.maximum"},
+            paths,
+        )
+
+    def test_identical_schema_attributes_nothing(self):
+        result = scan(rows({"id": "1"}), OLD, OLD)
+        self.assertEqual([], result.changes)
+        self.assertIsNone(result.suggestion)
+
+
+class Suggestion(unittest.TestCase):
+    def test_certified_suggestion_accepts_every_old_valid_record(self):
+        records = rows(
+            {"id": "1", "email": "a@example.com", "tier": "pro", "discount": 50},
+            {"id": "2", "email": "bad", "tier": "free", "discount": 12},
+            {"id": "3", "tier": "free"},
+        )
+        result = scan(records, OLD, NEW)
+        self.assertTrue(result.suggestion["certified"])
+        self.assertEqual(0, result.suggestion["unresolved_records"])
+        self.assertEqual(3, result.suggestion["old_valid_records"])
+        proposed = result.suggestion["schema"]
+        for _, record in records:
+            self.assertEqual([], Validator(proposed).validate(record))
+
+    def test_suggestion_retains_tightenings_that_break_nothing(self):
+        records = rows(
+            {"id": "1", "email": "bad"},
+            {"id": "2", "email": "a@example.com", "tier": "free", "discount": 5},
+        )
+        result = scan(records, OLD, NEW)
+        relaxed_ids = {item["id"] for item in result.suggestion["relaxed"]}
+        retained_ids = {item["id"] for item in result.suggestion["retained"]}
+        self.assertIn("properties.email.format", {item["path"] for item in result.suggestion["relaxed"]})
+        self.assertFalse(relaxed_ids & retained_ids)
+        self.assertTrue(any(item["path"] == "properties.discount.maximum" for item in result.suggestion["retained"]))
+
+    def test_no_suggestion_when_nothing_breaks(self):
+        result = scan(rows({"id": "1", "email": "a@example.com", "tier": "free", "discount": 1}), OLD, NEW)
+        self.assertEqual(0, result.breaking)
+        # Nothing breaks, so there is nothing to relax and no proposal is made.
+        self.assertIsNone(result.suggestion)
+
+
+class ExamplePrivacy(unittest.TestCase):
+    def test_values_are_hidden_by_default(self):
+        result = scan(rows({"id": "1", "email": "secret@example.com", "tier": "pro"}), OLD, NEW)
+        self.assertNotIn("values", result.examples[0])
+
+    def test_values_can_be_requested(self):
+        result = scan(
+            rows({"id": "1", "email": "secret", "tier": "free"}),
+            OLD,
+            NEW,
+            show_values=True,
+        )
+        self.assertIn("$.email", result.examples[0]["values"])
+
+    def test_id_field_is_reported(self):
+        result = scan(rows({"id": "abc", "email": "bad"}), OLD, NEW, id_field="id")
+        self.assertEqual("abc", result.examples[0]["id"])
+
+
+class Determinism(unittest.TestCase):
+    def test_same_input_same_report(self):
+        records = rows(
+            {"id": "1", "email": "bad"},
+            {"id": "2", "tier": "pro"},
+        )
+        first = scan(records, OLD, NEW).as_dict()
+        second = scan(records, OLD, NEW).as_dict()
+        self.assertEqual(first, second)
+
+
+if __name__ == "__main__":
+    unittest.main()

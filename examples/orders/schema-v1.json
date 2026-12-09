@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Order (v1, deployed)",
+  "type": "object",
+  "required": ["id", "email", "total"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "format": "uuid" },
+    "email": { "type": "string" },
+    "total": { "type": "number", "minimum": 0 },
+    "currency": { "type": "string", "enum": ["USD", "EUR", "GBP", "SAR"] },
+    "discount": { "type": "number" },
+    "phone": { "type": "string" },
+    "legacy_ref": { "type": "string" }
+  }
+}

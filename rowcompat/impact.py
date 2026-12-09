@@ -1,0 +1,362 @@
+"""Classify records against two schemas, attribute failures to changes, and
+propose a schema that keeps every previously valid record valid.
+
+Attribution is measured, not inferred from the shape of the diff: a record is
+re-validated against the new schema with exactly one change reverted, and the
+change is only blamed if that revert makes the record pass.
+"""
+
+from __future__ import annotations
+
+import copy
+import itertools
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from rowcompat.diff import Change, apply_revert, diff_schemas
+from rowcompat.schema import (
+    SchemaError,
+    Validator,
+    Violation,
+    check_schema,
+    inline_refs,
+)
+
+VALID_BOTH = "valid-both"
+VALID_OLD_ONLY = "valid-old-only"
+VALID_NEW_ONLY = "valid-new-only"
+INVALID_BOTH = "invalid-both"
+
+CLASSIFICATIONS = (VALID_BOTH, VALID_OLD_ONLY, VALID_NEW_ONLY, INVALID_BOTH)
+
+_PAIR_SEARCH_LIMIT = 14
+_FIX_ITERATION_LIMIT = 50
+
+_VALIDATOR_CACHE: dict[int, tuple[Any, Validator]] = {}
+
+
+@dataclass
+class Attribution:
+    change_ids: list[str]
+    method: str
+
+
+@dataclass
+class ScanResult:
+    total_records: int
+    total_lines: int
+    counts: dict[str, int]
+    changes: list[Change]
+    attribution: dict[str, dict[str, int]]
+    attribution_methods: dict[str, int]
+    examples: list[dict]
+    unreadable: list[dict]
+    suggestion: dict | None
+    old_valid: int
+    new_valid: int
+
+    @property
+    def breaking(self) -> int:
+        return self.counts[VALID_OLD_ONLY]
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "records": {
+                "read": self.total_records,
+                "lines": self.total_lines,
+                "unreadable": len(self.unreadable),
+                "valid_old": self.old_valid,
+                "valid_new": self.new_valid,
+                "counts": {name: self.counts[name] for name in CLASSIFICATIONS},
+            },
+            "changes": [change.as_dict() for change in self.changes],
+            "attribution": self.attribution,
+            "attribution_methods": self.attribution_methods,
+            "examples": self.examples,
+            "unreadable": self.unreadable,
+            "suggestion": self.suggestion,
+        }
+
+
+def scan(
+    records: Iterable[tuple[int, Mapping[str, Any]]],
+    from_schema: Any,
+    to_schema: Any,
+    *,
+    id_field: str | None = None,
+    max_examples: int = 3,
+    suggest_fix: bool = True,
+    show_values: bool = False,
+    unreadable: Sequence[dict] | None = None,
+    total_lines: int | None = None,
+) -> ScanResult:
+    """Compare every record against both schemas and explain the difference."""
+    check_schema(from_schema)
+    check_schema(to_schema)
+
+    old_validator = _validator_for(from_schema)
+    new_validator = _validator_for(to_schema)
+    changes = diff_schemas(from_schema, to_schema)
+    by_id = {change.cid: change for change in changes}
+    candidates = [change for change in changes if change.is_candidate]
+
+    new_norm = inline_refs(to_schema)
+    single_revert: dict[str, Any] = {}
+    for change in candidates:
+        try:
+            single_revert[change.cid] = apply_revert(new_norm, change)
+        except SchemaError:
+            continue
+
+    counts = {name: 0 for name in CLASSIFICATIONS}
+    old_pass_records: list[tuple[int, Mapping[str, Any]]] = []
+    examples: list[dict] = []
+    attribution: dict[str, dict[str, int]] = {
+        change.cid: {"primary": 0, "involved": 0} for change in changes
+    }
+    methods: Counter[str] = Counter()
+
+    for line, record in records:
+        old_ok = old_validator.is_valid(record)
+        new_ok = new_validator.is_valid(record)
+        if old_ok and new_ok:
+            counts[VALID_BOTH] += 1
+            old_pass_records.append((line, record))
+        elif old_ok:
+            counts[VALID_OLD_ONLY] += 1
+            old_pass_records.append((line, record))
+            cause = _attribute(record, candidates, single_revert)
+            methods[cause.method] += 1
+            if cause.change_ids:
+                attribution[cause.change_ids[0]]["primary"] += 1
+                for cid in cause.change_ids:
+                    attribution[cid]["involved"] += 1
+            if len(examples) < max_examples:
+                examples.append(
+                    _example(
+                        line,
+                        record,
+                        id_field,
+                        new_validator.validate(record),
+                        cause.change_ids,
+                        cause.method,
+                        show_values,
+                    )
+                )
+        elif new_ok:
+            counts[VALID_NEW_ONLY] += 1
+        else:
+            counts[INVALID_BOTH] += 1
+
+    suggestion = None
+    if suggest_fix and counts[VALID_OLD_ONLY]:
+        suggestion = _suggest(new_norm, old_pass_records, candidates, by_id)
+
+    read = sum(counts.values())
+    return ScanResult(
+        total_records=read,
+        total_lines=total_lines if total_lines is not None else read,
+        counts=counts,
+        changes=changes,
+        attribution=attribution,
+        attribution_methods=dict(sorted(methods.items())),
+        examples=examples,
+        unreadable=list(unreadable or []),
+        suggestion=suggestion,
+        old_valid=counts[VALID_BOTH] + counts[VALID_OLD_ONLY],
+        new_valid=counts[VALID_BOTH] + counts[VALID_NEW_ONLY],
+    )
+
+
+def _validator_for(schema: Any) -> Validator:
+    key = id(schema)
+    cached = _VALIDATOR_CACHE.get(key)
+    if cached is not None and cached[0] is schema:
+        return cached[1]
+    validator = Validator(schema)
+    _VALIDATOR_CACHE[key] = (schema, validator)
+    return validator
+
+
+def _order(cid: str) -> int:
+    digits = cid[1:]
+    return int(digits) if digits.isdigit() else 0
+
+
+def _validates(schema: Any, record: Mapping[str, Any]) -> bool:
+    if schema is None:
+        return False
+    return _validator_for(schema).is_valid(record)
+
+
+def _attribute(
+    record: Mapping[str, Any],
+    candidates: list[Change],
+    single_revert: dict[str, Any],
+) -> Attribution:
+    sufficient = [
+        change.cid
+        for change in candidates
+        if _validates(single_revert.get(change.cid), record)
+    ]
+    if sufficient:
+        return Attribution(sorted(sufficient, key=_order), "single-change")
+
+    if 1 < len(candidates) <= _PAIR_SEARCH_LIMIT:
+        for left, right in itertools.combinations(candidates, 2):
+            first = single_revert.get(left.cid)
+            second = single_revert.get(right.cid)
+            if first is None or second is None:
+                continue
+            try:
+                combined = apply_revert(first, right)
+            except SchemaError:
+                continue
+            if _validates(combined, record):
+                return Attribution(sorted([left.cid, right.cid], key=_order), "two-change")
+
+    return Attribution([], "unattributed")
+
+
+def _minimal_reverts(
+    record: Mapping[str, Any], candidates: list[Change], base: Any
+) -> list[str]:
+    """Changes whose revert is needed to make ``record`` valid again.
+
+    A record can be broken by more than one change at once (a missing required
+    property and a tightened bound, for example), so a single-revert search is
+    not enough. Each step reverts the change that removes the most violations;
+    the walk stops when the record passes or when no remaining change helps.
+    """
+    chosen: list[str] = []
+    current = base
+    remaining = len(_validator_for(current).validate(record))
+    while remaining:
+        step: tuple[Any, str] | None = None
+        step_count = remaining
+        for change in candidates:
+            if change.cid in chosen:
+                continue
+            try:
+                candidate = apply_revert(current, change)
+            except SchemaError:
+                continue
+            count = len(_validator_for(candidate).validate(record))
+            if count < step_count:
+                step, step_count = (candidate, change.cid), count
+        if step is None:
+            return []
+        current, cid = step
+        chosen.append(cid)
+        remaining = step_count
+    return chosen
+
+
+def _example(
+    line: int,
+    record: Mapping[str, Any],
+    id_field: str | None,
+    violations: list[Violation],
+    causes: list[str],
+    method: str,
+    show_values: bool,
+) -> dict:
+    payload: dict[str, Any] = {
+        "line": line,
+        "violations": [violation.as_dict() for violation in violations],
+        "causes": causes,
+        "method": method,
+    }
+    if id_field is not None and id_field in record:
+        identifier = record[id_field]
+        if isinstance(identifier, (str, int, float)) and not isinstance(identifier, bool):
+            payload["id"] = identifier
+    if show_values:
+        payload["values"] = {
+            violation.path: _value_at(record, violation.path) for violation in violations
+        }
+    return payload
+
+
+def _value_at(record: Any, path: str) -> Any:
+    """Resolve a validator path such as ``$.items[2].name`` against a record."""
+    node = record
+    for raw in path.lstrip("$").split("."):
+        if not raw:
+            continue
+        name, _, rest = raw.partition("[")
+        if name:
+            if not isinstance(node, dict) or name not in node:
+                return None
+            node = node[name]
+        if rest:
+            index_text = rest.rstrip("]")
+            if not index_text.isdigit():
+                return None
+            index = int(index_text)
+            if not isinstance(node, list) or index >= len(node):
+                return None
+            node = node[index]
+    return node
+
+
+def _suggest(
+    new_norm: Any,
+    old_pass_records: list[tuple[int, Mapping[str, Any]]],
+    candidates: list[Change],
+    by_id: dict[str, Change],
+) -> dict:
+    """Greedily relax the changes that break the most previously valid records.
+
+    The proposal is verified by re-validating every previously valid record
+    against it. When that verification fails, the result says so instead of
+    being presented as safe.
+    """
+    relaxed: list[str] = []
+    current = copy.deepcopy(new_norm)
+    remaining = list(candidates)
+
+    for _ in range(_FIX_ITERATION_LIMIT):
+        failing = [record for _, record in old_pass_records if not _validates(current, record)]
+        if not failing:
+            break
+        votes: Counter[str] = Counter()
+        for record in failing:
+            for cid in _minimal_reverts(record, remaining, current):
+                votes[cid] += 1
+        if not votes:
+            break
+        cid = min(votes.items(), key=lambda item: (-item[1], _order(item[0])))[0]
+        change = by_id.get(cid)
+        if change is None:
+            break
+        try:
+            current = apply_revert(current, change)
+        except SchemaError:
+            break
+        relaxed.append(cid)
+        remaining = [item for item in remaining if item.cid != cid]
+
+    unresolved = [line for line, record in old_pass_records if not _validates(current, record)]
+    retained = [change.cid for change in candidates if change.cid not in relaxed]
+    return {
+        "certified": not unresolved,
+        "old_valid_records": len(old_pass_records),
+        "unresolved_records": len(unresolved),
+        "unresolved_examples": unresolved[:3],
+        "relaxed": [
+            {
+                "id": cid,
+                "path": by_id[cid].path,
+                "kind": by_id[cid].kind,
+                "detail": by_id[cid].detail,
+            }
+            for cid in sorted(relaxed, key=_order)
+        ],
+        "retained": [
+            {"id": cid, "path": by_id[cid].path, "kind": by_id[cid].kind} for cid in retained
+        ],
+        "schema": current,
+    }

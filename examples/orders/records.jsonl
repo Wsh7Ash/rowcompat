@@ -1,0 +1,12 @@
+{"id": "3f2a1c40-1d2e-4f6a-9b7c-000000000001", "email": "ana@example.com", "total": 10.0, "currency": "USD", "discount": 5, "phone": "+15551234567"}
+{"id": "3f2a1c40-1d2e-4f6a-9b7c-000000000002", "email": "not-an-email", "total": 12.5, "currency": "USD", "phone": "+15551234568"}
+{"id": "3f2a1c40-1d2e-4f6a-9b7c-000000000003", "email": "bad@@example", "total": 8.0, "currency": "EUR"}
+{"id": "3f2a1c40-1d2e-4f6a-9b7c-000000000004", "email": "omar@example.com", "total": 20.0, "currency": "GBP", "phone": "+441234567890"}
+{"id": "3f2a1c40-1d2e-4f6a-9b7c-000000000005", "email": "sara@example.com", "total": 30.0, "currency": "SAR", "discount": 75, "phone": "+966501234567"}
+{"id": "3f2a1c40-1d2e-4f6a-9b7c-000000000006", "email": "li@example.com", "total": 15.0, "currency": "USD", "discount": 80, "phone": "+8612345678901"}
+{"id": "3f2a1c40-1d2e-4f6a-9b7c-000000000007", "email": "noah@example.com", "total": 19.999, "currency": "EUR", "phone": "+33123456789"}
+{"id": "3f2a1c40-1d2e-4f6a-9b7c-000000000008", "email": "maya@example.com", "total": 9.5, "currency": "USD", "phone": "+15551234569", "legacy_ref": "OLD-88"}
+{"id": "3f2a1c40-1d2e-4f6a-9b7c-000000000009", "email": "yusuf@example.com", "total": 5.0, "currency": "USD"}
+{"id": "3f2a1c40-1d2e-4f6a-9b7c-00000000000a", "email": "eva@example.com", "total": 44.4, "currency": "EUR", "phone": "+491234567890"}
+{"id": "3f2a1c40-1d2e-4f6a-9b7c-00000000000b", "email": "broken@example.com", "total": -5, "currency": "USD", "phone": "+15551234570"}
+{"id": "3f2a1c40-1d2e-4f6a-9b7c-00000000000c", "email": "new@example.com", "total": 3.99, "currency": "USD", "phone": "+15551234571", "channel": "web"}

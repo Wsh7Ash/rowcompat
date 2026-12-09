@@ -1,0 +1,222 @@
+# rowcompat
+
+Which stored records would a JSON Schema change break — and which change broke
+each one?
+
+`rowcompat` reads a dataset with the schema it satisfies today and the schema you
+propose, classifies every record, attributes each failure to a specific change,
+and proposes a schema that keeps every previously valid record valid. It is a
+command-line tool and a small Python library, standard library only.
+
+## The gap this fills
+
+A schema diff tells you that `required` gained a property. It cannot tell you
+whether any row in your table is missing it. A validator tells you that a row is
+invalid, but not which of the ten edits in the migration caused it. And neither
+answers the question a migration review actually asks: *can I ship this, and if
+not, what is the smallest change that makes it safe?*
+
+`rowcompat` answers those three questions against real data:
+
+| Question | Output |
+|---|---|
+| How many rows break? | Four-way classification: valid under both, valid today only (breaking), valid under the new schema only, invalid under both |
+| Why did this row break? | The change id, measured by re-validating the row with exactly that change reverted |
+| What would not break anything? | A proposed schema, certified by re-validating every previously valid row against it |
+
+## How attribution works
+
+Attribution is measured, not inferred from the shape of the diff. For a breaking
+record, `rowcompat` reverts one change at a time and re-validates. A change is
+blamed only if reverting it makes the record pass. When no single revert is
+enough, pairs of changes are tried, which is how a row that is missing a newly
+required property *and* exceeds a new bound gets both causes named instead of
+being reported as "unexplained".
+
+Records that no combination explains are counted as `unattributed` rather than
+guessed at. The bundled example has none.
+
+## Quick start
+
+```bash
+git clone https://github.com/Wsh7Ash/rowcompat.git
+cd rowcompat
+python -m rowcompat demo
+```
+
+```text
+rowcompat scan
+records: 12 read from 12 lines, 0 unreadable
+
+RESULT  8 of 10 records that are valid today (80.0%) are rejected by the new schema.
+  valid under both                                      2
+  valid today, rejected by new (breaking)               8
+  valid only under new                                  1
+  invalid under both (excluded)                         1
+
+CHANGES (10)
+  C1  relaxing   properties.channel               property-added
+  C2  tightening properties.currency.enum["GBP"]  enum-value-removed
+  ...
+  C10 tightening required[phone]                  required-added
+
+ATTRIBUTION  which change explains how many breaking records
+  C5  properties.email.format                  primary=2     involved=2
+  ...
+  method: single-change=6, two-change=2
+
+COMPATIBILITY-PRESERVING SCHEMA
+  certified: every record valid under the old schema is accepted (10 records)
+  relaxed:
+    C2  properties.currency.enum["GBP"]         enum-value-removed
+    ...
+  retained tightenings: C7, C9
+  note: this is the most compatible schema, not automatically the right one;
+  a relaxation is a product decision.
+```
+
+The full output is in [`RESULTS.md`](RESULTS.md).
+
+## Usage
+
+```bash
+python -m rowcompat scan --data records.jsonl --from schema-v1.json --to schema-v2.json
+python -m rowcompat scan --data records.csv --from old.json --to new.json --report json
+python -m rowcompat diff --from schema-v1.json --to schema-v2.json
+python -m rowcompat demo
+```
+
+`scan` options:
+
+| Option | Meaning |
+|---|---|
+| `--data` | JSON Lines, a JSON array, a single JSON object, or CSV |
+| `--from`, `--to` | Current and proposed schema |
+| `--format` | `auto` (default), `jsonl`, `json`, `csv` |
+| `--id-field` | Field to cite in examples, so a row can be found again |
+| `--report` | `text` (default), `json`, `markdown` |
+| `--out` | Write to a file instead of stdout |
+| `--max-examples` | How many breaking records to show (default 3) |
+| `--fail-on` | `breaking` (default), `tightening`, `never` |
+| `--no-suggest-fix` | Skip the compatibility-preserving proposal |
+| `--show-values` | Include failing values in examples (off by default) |
+| `--allow-unreadable` | Report unreadable lines instead of failing the run |
+
+Exit codes are part of the contract, so a CI job can gate on them:
+
+| Code | Meaning |
+|---|---|
+| `0` | No blocking finding, or the gate was disabled |
+| `1` | Breaking records, or any tightening change with `--fail-on tightening` |
+| `2` | The input could not be read, or the schema is outside the supported subset |
+
+## Values are hidden by default
+
+A migration review usually runs against a production export. Examples therefore
+report the line number, the failing keyword and path, and the change ids — not
+the values. `--show-values` opts in, and the report says which mode it used.
+
+## What "certified" means, and what it does not
+
+The proposal is certified when every record that was valid under the old schema
+is valid under the proposed one, checked by re-validation rather than by
+construction. That is a statement about *this dataset*. It is not a proof that
+the proposal is right: relaxing a constraint is a product decision, and a
+dataset that happens to contain no `GBP` rows cannot show that dropping `GBP`
+from an enum is harmless. The report says so in its own output.
+
+## Supported schema subset
+
+`rowcompat` evaluates a documented subset of JSON Schema and **refuses** any
+keyword it does not implement. Silently ignoring `if`/`then` or
+`patternProperties` would produce a confident "safe to ship" verdict that is
+simply wrong, so an unsupported keyword is an input error (exit code 2) that
+names the keyword.
+
+Supported: `type`, `properties`, `required`, `additionalProperties`, `enum`,
+`const`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`,
+`multipleOf`, `minLength`, `maxLength`, `pattern`, `format`, `items`,
+`minItems`, `maxItems`, `uniqueItems`, `minProperties`, `maxProperties`,
+`anyOf`, `allOf`, `oneOf`, `not`, `$ref` (local), plus annotations.
+
+Formats: `date`, `date-time`, `email`, `uri`, `uuid`, `ipv4`, `ipv6`.
+
+See [`docs/SCHEMA_SUBSET.md`](docs/SCHEMA_SUBSET.md) for the exact semantics and
+the list of what is refused.
+
+## Architecture
+
+```text
+rowcompat/
+├── schema.py   subset validator, subset guard, $ref inlining
+├── diff.py     structural diff; every change carries its own revert
+├── impact.py   classification, causal attribution, certified proposal
+├── reader.py   JSONL / JSON / CSV readers with type coercion
+├── report.py   text, JSON and Markdown rendering
+└── cli.py      scan / diff / demo
+examples/orders/  a 12-row dataset with a 10-change migration
+tests/            109 tests
+```
+
+Data flow: dataset → reader → validator pair → classification → per-record
+revert-and-revalidate → attribution → greedy relaxation → certification →
+report. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+## Testing and observed results
+
+```bash
+python -m unittest discover -s tests -v
+python -m compileall -q rowcompat tests
+ruff check rowcompat tests
+bash scripts/demo.sh
+```
+
+| Check | Result |
+|---|---|
+| Unit tests | **109 passed**, 0 failed |
+| `ruff check` | clean |
+| `demo` | exit 0, proposal certified |
+| 5,001-record scan | 1.63 s |
+| CSV export of the example | identical counts and retained set to JSONL |
+
+The suite covers the validator subset (including the refusal paths), diff
+direction and revert mechanics, classification, attribution, certification,
+reader formats, CLI exit codes, and property-style invariants such as "every
+record counted as breaking really does pass the old schema and fail the new
+one". Details and the defects found while building are in
+[`RESULTS.md`](RESULTS.md).
+
+## Limitations
+
+- **The subset is the boundary.** Anything outside it is refused, not
+  approximated. `if`/`then`/`else`, `dependentRequired`, `dependentSchemas`,
+  `patternProperties`, `propertyNames`, `contains`, `prefixItems`,
+  `unevaluatedProperties`, remote `$ref` and recursive `$ref` are all
+  unsupported.
+- **`$ref` is inlined.** The proposed schema is normalised: a `$defs` block that
+  was only reachable through inlined references is not reproduced as a
+  reference. The proposal is semantically equivalent for the supported subset,
+  not textually minimal.
+- **Certification is dataset-relative.** It proves compatibility with the rows
+  you supplied, not with rows that do not exist yet.
+- **Attribution is bounded.** Single changes, then pairs, up to 14 candidate
+  changes. A record that needs three simultaneous reverts is reported as
+  `unattributed` rather than guessed.
+- **The proposal is greedy.** It relaxes the change that unblocks the most
+  records first. A different relaxation order can produce a different, equally
+  certified schema; the output is deterministic for a given input but not
+  unique.
+- **CSV cannot express an empty string.** A blank cell is read as an absent
+  property, which is the conservative reading; a genuinely empty string is not
+  representable.
+- **No streaming.** The dataset is read into memory, so the practical ceiling is
+  the memory available for the parsed rows.
+- **Formats are asserted, not just annotated.** `format` is checked, which is
+  stricter than draft 2020-12's default of annotation-only. That is deliberate
+  for a compatibility gate, and it is why an unknown format is refused.
+
+## Contributing and license
+
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`SECURITY.md`](SECURITY.md).
+
+MIT. See [`LICENSE`](LICENSE).

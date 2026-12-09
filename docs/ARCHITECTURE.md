@@ -1,0 +1,151 @@
+# Architecture
+
+## Shape of the problem
+
+Three questions, in order, each depending on the previous one:
+
+1. **What changed?** A structural diff between two schemas.
+2. **What does it break?** Every record validated against both schemas.
+3. **Why, and what would not break?** Per-record causal attribution, then a
+   relaxation search that is verified rather than assumed.
+
+The design decision that makes step 3 possible is in step 1: every change
+carries the edit that undoes it.
+
+## Modules
+
+```text
+rowcompat/
+├── schema.py   subset validator, subset guard, $ref inlining
+├── diff.py     structural diff; Change carries (kind, direction, revert)
+├── impact.py   classification, attribution, certified proposal
+├── reader.py   JSONL / JSON / CSV readers with type coercion
+├── report.py   text, JSON, Markdown rendering
+└── cli.py      scan / diff / demo, exit codes
+```
+
+### `schema.py`
+
+- `check_schema(document)` walks the whole document, including definitions, and
+  raises `SchemaError` for anything outside the subset.
+- `Validator` evaluates an instance and returns `Violation(keyword, path,
+  message)` objects sorted by `(path, keyword, message)`, so output is stable.
+- `inline_refs(schema)` returns a copy with local references resolved, refusing
+  recursion. Only schema positions are recursed into: `enum` and `const` hold
+  data, not schemas, and are copied verbatim.
+- `json_equal` implements JSON value equality, which is not Python equality:
+  `True == 1` in Python, and `true` is not `1` in JSON.
+
+### `diff.py`
+
+`diff_schemas(old, new)` inlines both schemas, walks them in parallel and emits
+`Change(cid, path, kind, direction, detail, revert)`.
+
+`direction` is one of:
+
+| Direction | Meaning |
+|---|---|
+| `tightening` | The new schema accepts a subset of what the old one accepted |
+| `relaxing` | The new schema accepts a superset |
+| `neutral` | Cannot reject a value that was accepted (a removed property when extras are allowed) |
+| `unknown` | Inclusion cannot be ordered (a changed regex, a changed format, a changed combinator) |
+
+Only `tightening` and `unknown` changes are attribution candidates. A relaxing
+change cannot explain a record that used to pass and now fails, so testing it
+would waste reverts and invite false attribution.
+
+`revert` is a small instruction tuple — `set`, `delete`, `list_add`,
+`list_remove`, `dict_set`, `dict_remove`, `replace_root` — interpreted by
+`apply_revert`. `_parent` creates missing containers while walking, so a revert
+still applies after an earlier revert removed the container it targets (for
+example restoring one enum value after the whole `enum` was dropped).
+
+Change ids are assigned after sorting by `(path, kind, detail)`, so `C1…Cn` are
+stable for a given pair of schemas.
+
+### `impact.py`
+
+`scan(records, old, new)` is the whole pipeline:
+
+```text
+validate against old ─┬─ valid ─┬─ valid under new ──> valid-both
+                      │         └─ invalid ──────────> valid-old-only (breaking)
+                      │                                   └─ attribute
+                      └─ invalid ─┬─ valid under new ──> valid-new-only
+                                  └─ invalid ──────────> invalid-both
+```
+
+Attribution for a breaking record:
+
+1. Revert each candidate change individually and re-validate. Every change whose
+   revert makes the record pass is named; method `single-change`.
+2. If none does, try every pair (bounded by `_PAIR_SEARCH_LIMIT = 14`
+   candidates, i.e. at most 91 pairs). Method `two-change`.
+3. Otherwise `unattributed`, with no cause ids. Never guessed.
+
+The proposal (`_suggest`) is a greedy loop:
+
+1. Find the previously valid records the current proposal still rejects.
+2. For each, compute a **minimal revert set**: repeatedly revert the change that
+   removes the most violations, stopping when the record passes or nothing
+   helps. This is what lets a record broken by a missing required property *and*
+   a tightened bound contribute both changes instead of none.
+3. Vote: relax the change that appears in the most minimal sets (ties broken by
+   change id, so the result is deterministic).
+4. Repeat until nothing fails or no relaxation helps.
+5. **Certify** by re-validating every previously valid record against the final
+   schema. `certified` is `not unresolved`, computed, never assumed.
+
+`retained` is every candidate that was not relaxed — the tightenings that broke
+nothing in this dataset.
+
+### `reader.py`
+
+Format detection: a leading `[` is a JSON array; a leading `{` is JSON Lines
+(one object per line); anything else is CSV. `--format` overrides detection.
+
+CSV coercion uses the *new* schema's declared property types, because that is
+the schema the records are being tested against. A blank cell is omitted rather
+than stored as `""`; see [`SCHEMA_SUBSET.md`](SCHEMA_SUBSET.md).
+
+### `report.py` and `cli.py`
+
+`render(result, fmt)` produces text, JSON or Markdown from the same
+`ScanResult`. The JSON form is `ScanResult.as_dict()`, sorted, so two runs on the
+same input are byte-identical. Values are omitted from examples unless
+`show_values` is set.
+
+## Invariants the tests hold
+
+- Every record counted as `valid-old-only` really does pass the old validator
+  and fail the new one.
+- Every `single-change` attribution really is cleared by reverting exactly that
+  change.
+- A certified proposal really does accept every previously valid record.
+- The same input produces the same report, including change ids.
+- An unsupported keyword raises instead of being ignored.
+- CSV and JSONL exports of the same rows produce the same counts.
+
+## Complexity
+
+Let `n` be records and `c` the number of candidate changes.
+
+- Classification: `O(n)` validations against two schemas.
+- Attribution: `O(n · c)` validations for single reverts, plus `O(n · c²)` for
+  pairs, only for records that need them.
+- Proposal: at most `c` relaxation rounds, each costing `O(n · c)` validations.
+
+Measured: 5,001 records against the bundled 10-change migration in 1.63 s on
+Python 3.13. The pair search is the dominant cost when many records need it,
+which is why it is bounded and why the bound is documented rather than silently
+raised.
+
+## Determinism
+
+- Violations are sorted.
+- Changes are sorted before ids are assigned.
+- Attribution lists are sorted by change id.
+- Votes are broken by change id.
+- JSON output uses `sort_keys=True`.
+
+No set iteration order, hash seed or wall-clock value reaches the output.

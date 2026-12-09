@@ -1,0 +1,51 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] — 2026-12-09
+
+First release.
+
+### Added
+
+- A documented JSON Schema subset with a closed keyword set: an unsupported
+  keyword is an input error rather than a silently ignored constraint.
+- `Validator` with sorted violations, JSON value equality (`true` is not `1`),
+  code-point string lengths, asserted `format` values, and local `$ref`
+  resolution with recursion refused.
+- `diff_schemas`, which emits ordered changes with a direction (`tightening`,
+  `relaxing`, `neutral`, `unknown`) and the revert instruction that undoes each
+  one.
+- `scan`, which classifies every record into four classes: valid under both,
+  valid today only (breaking), valid under the new schema only, and invalid
+  under both.
+- Causal attribution by revert-and-revalidate: single changes first, then pairs,
+  with unexplained records counted as `unattributed` rather than guessed.
+- A compatibility-preserving schema proposal, certified by re-validating every
+  previously valid record, with the relaxed and retained changes listed
+  separately.
+- Readers for JSON Lines, JSON arrays, single JSON objects and CSV, with
+  type-directed CSV coercion and blank cells read as absent properties.
+- Text, JSON and Markdown reports. Record values are hidden unless
+  `--show-values` is passed.
+- `scan`, `diff` and `demo` commands with exit codes `0` (no blocking finding),
+  `1` (blocking finding) and `2` (unreadable input or unsupported schema).
+- A bundled 12-record example with a 10-change migration, used by the demo and
+  by tests that pin the documented numbers.
+- 109 tests, including invariants that require a certified proposal to accept
+  every previously valid record and a CSV export to produce the same counts as
+  JSON Lines.
+
+### Fixed during development
+
+- `not` was inverted: it reported a violation when the instance *failed* the
+  subschema. A string was accepted by `{"not": {"type": "string"}}`.
+- CSV blank cells were stored as `""`, so a column that was empty for most rows
+  made every record fail `additionalProperties`.
+- The proposal search only tried single reverts, so a record broken by two
+  changes at once contributed no vote and the proposal was wrongly reported as
+  uncertified.
+
+[0.1.0]: https://github.com/Wsh7Ash/rowcompat/releases/tag/v0.1.0
