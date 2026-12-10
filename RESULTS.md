@@ -1,8 +1,9 @@
 # Results — rowcompat
 
-Observed on 2026-12-09 locally on Windows, Python 3.13.15. The GitHub Actions
-workflow runs the same suite on Ubuntu with Python 3.11–3.13. Nothing here is
-projected.
+Observed on 2026-12-09 locally on Windows, Python 3.13.15, and re-verified on
+2026-12-10 (Python 3.13.15) after the text-report readability change. The GitHub
+Actions workflow runs the same suite on Ubuntu with Python 3.11–3.13. Nothing
+here is projected.
 
 ## Commands
 
@@ -17,7 +18,7 @@ python -m rowcompat demo
 
 | Check | Result |
 |---|---|
-| Unit tests | **109 passed**, 0 failed |
+| Unit tests | **116 passed**, 0 failed |
 | `compileall` | exit 0 |
 | `ruff check` | clean, 0 findings |
 | `demo` | exit 0, proposal certified |
@@ -41,17 +42,30 @@ RESULT  8 of 10 records that are valid today (80.0%) are rejected by the new sch
 
 CHANGES (10)
   C1  relaxing   properties.channel               property-added
+      property 'channel' is now described by the schema
   C2  tightening properties.currency.enum["GBP"]  enum-value-removed
+      allowed value "GBP" removed
   C3  tightening properties.currency.enum["SAR"]  enum-value-removed
+      allowed value "SAR" removed
   C4  tightening properties.discount.maximum      maximum-added
+      maximum constraint added: 50
   C5  tightening properties.email.format          format-added
+      format constraint added: "email"
   C6  tightening properties.legacy_ref            property-removed
+      property 'legacy_ref' is no longer described and is now rejected
   C7  tightening properties.phone.pattern         pattern-added
+      pattern constraint added: "^\\+?[0-9]{7,15}$"
   C8  tightening properties.total.multipleOf      multiple-of-added
+      multipleOf constraint added: 0.01
   C9  tightening required[currency]               required-added
+      property 'currency' is now required
   C10 tightening required[phone]                  required-added
+      property 'phone' is now required
 
 ATTRIBUTION  which change explains how many breaking records
+  primary  = breaking records this change is the first sufficient cause for
+  involved = breaking records whose sufficient explanation includes this change
+             (one or two reverts; includes primary)
   C2  properties.currency.enum["GBP"]          primary=1     involved=1
   C3  properties.currency.enum["SAR"]          primary=1     involved=1
   C4  properties.discount.maximum              primary=1     involved=2
@@ -77,14 +91,29 @@ COMPATIBILITY-PRESERVING SCHEMA
     C8  properties.total.multipleOf             multiple-of-added
     C10 required[phone]                         required-added
   retained tightenings: C7, C9
-  note: this is the most compatible schema, not automatically the right one;
-  a relaxation is a product decision.
+  note: this is the most compatible schema, not automatically the right one; a relaxation is a product decision.
 ```
 
 Two records are valid under both schemas, so they are not breaking and are not
 attributed. `C7` (`phone.pattern`) and `C9` (`required[currency]`) are retained:
 every previously valid record already satisfies them, so relaxing them would
 give up a real tightening for nothing.
+
+## Text report readability (2026-12-10)
+
+The text report was the primary interface but was the weakest documented
+dimension: `CHANGES` listed a kind without saying what the change does, and
+`ATTRIBUTION` printed `primary` / `involved` without defining them. Both are now
+self-explaining: each change carries a detail line (the same text the `diff`
+command and the Markdown report already used), and the attribution block carries
+a two-line legend defining both columns and noting that `involved` includes
+`primary`.
+
+Seven tests in `tests/test_report.py` pin the detail lines, the legend, its
+position before the rows, the one-detail-line-per-change invariant, hidden
+values by default, the absence of the legend from the JSON and Markdown formats,
+and the no-changes case. The demo output was verified byte-identical across two
+runs after the change.
 
 ## Measured performance
 

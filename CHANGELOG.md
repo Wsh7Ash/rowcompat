@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- The text report now shows a detail line for every structural change and a
+  legend defining the `primary` and `involved` attribution columns, so the
+  primary interface no longer requires opening the schema or the source to read.
+
+### Added
+
+- Seven tests in `tests/test_report.py` covering the detail lines, the legend,
+  the one-detail-line-per-change invariant, hidden values, format isolation and
+  the no-changes case (116 tests total, up from 109).
+
 ## [0.1.0] — 2026-12-09
 
 First release.

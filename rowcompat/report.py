@@ -61,6 +61,7 @@ def render_text(result: ScanResult, *, show_values: bool = False) -> str:
                 f"  {change.cid:<4}{change.direction:<11}{change.path:<{width + 2}}"
                 f"{change.kind}"
             )
+            lines.append(f"      {change.detail}")
         lines.append("")
     else:
         lines.append("CHANGES  none: the two schemas describe the same constraints")
@@ -68,6 +69,9 @@ def render_text(result: ScanResult, *, show_values: bool = False) -> str:
 
     if result.breaking:
         lines.append("ATTRIBUTION  which change explains how many breaking records")
+        lines.append("  primary  = breaking records this change is the first sufficient cause for")
+        lines.append("  involved = breaking records whose sufficient explanation includes this change")
+        lines.append("             (one or two reverts; includes primary)")
         for change in result.changes:
             counts = result.attribution.get(change.cid, {})
             primary = counts.get("primary", 0)

@@ -56,11 +56,17 @@ RESULT  8 of 10 records that are valid today (80.0%) are rejected by the new sch
 
 CHANGES (10)
   C1  relaxing   properties.channel               property-added
+      property 'channel' is now described by the schema
   C2  tightening properties.currency.enum["GBP"]  enum-value-removed
+      allowed value "GBP" removed
   ...
   C10 tightening required[phone]                  required-added
+      property 'phone' is now required
 
 ATTRIBUTION  which change explains how many breaking records
+  primary  = breaking records this change is the first sufficient cause for
+  involved = breaking records whose sufficient explanation includes this change
+             (one or two reverts; includes primary)
   C5  properties.email.format                  primary=2     involved=2
   ...
   method: single-change=6, two-change=2
@@ -71,8 +77,7 @@ COMPATIBILITY-PRESERVING SCHEMA
     C2  properties.currency.enum["GBP"]         enum-value-removed
     ...
   retained tightenings: C7, C9
-  note: this is the most compatible schema, not automatically the right one;
-  a relaxation is a product decision.
+  note: this is the most compatible schema, not automatically the right one; a relaxation is a product decision.
 ```
 
 The full output is in [`RESULTS.md`](RESULTS.md).
