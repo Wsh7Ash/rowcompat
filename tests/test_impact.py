@@ -1,15 +1,19 @@
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from rowcompat import impact
 from rowcompat.impact import (
     INVALID_BOTH,
     VALID_BOTH,
     VALID_NEW_ONLY,
     VALID_OLD_ONLY,
+    _branch_and_bound,
     scan,
 )
 from rowcompat.schema import Validator
@@ -249,7 +253,9 @@ class MinimumCover(unittest.TestCase):
                 f"{omitted} was relaxed but no record needs it",
             )
 
-    def test_above_the_exact_limit_the_claim_is_not_proven(self):
+    def test_above_the_exact_limit_is_proven_by_branch_and_bound(self):
+        # 15 candidates is one more than enumeration accepts, so this exercises
+        # the branch-and-bound path rather than the fallback.
         names = [f"f{index:02d}" for index in range(15)]
         old = {
             "type": "object",
@@ -269,12 +275,75 @@ class MinimumCover(unittest.TestCase):
         record = {"id": "1", **{name: "x" for name in names[1:]}}
         result = scan(rows(record), old, new)
         minimality = result.suggestion["minimality"]
-        self.assertFalse(minimality["proven"])
-        self.assertEqual("greedy", minimality["method"])
-        self.assertEqual("candidate-limit", minimality["reason"])
+        self.assertTrue(minimality["proven"])
+        self.assertEqual("branch-and-bound", minimality["method"])
+        self.assertIsNone(minimality["reason"])
         self.assertEqual(1, minimality["size"])
         self.assertEqual(1, minimality["lower_bound"])
+        self.assertGreater(minimality["search_steps"], 0)
         self.assertTrue(result.suggestion["certified"])
+
+    def test_branch_and_bound_finds_a_cover_greedy_misses(self):
+        # Universe {1..6}; A={1,2,3,4}, B={1,2,5}, C={3,4,6}, D={5}, E={6}.
+        # Greedy takes A (four records), then D and E: three changes. The
+        # minimum is {B, C}: two changes. This is the shape enumeration cannot
+        # reach above 14 candidates, so the search has to find it by pruning.
+        def options(*ids):
+            return frozenset(frozenset((cid,)) for cid in ids)
+
+        signatures = {
+            options("C1", "C2"),
+            options("C1", "C3"),
+            options("C2", "C4"),
+            options("C3", "C5"),
+        }
+        ordered = [SimpleNamespace(cid=f"C{index}") for index in range(1, 6)]
+        cover, steps = _branch_and_bound(signatures, ordered, 50_000)
+        self.assertEqual(["C2", "C3"], cover)
+        self.assertGreater(steps, 0)
+
+    def test_exhausted_budget_falls_back_to_greedy_and_says_so(self):
+        names = [f"f{index:02d}" for index in range(15)]
+        old = {
+            "type": "object",
+            "required": ["id"],
+            "additionalProperties": False,
+            "properties": {
+                "id": {"type": "string"},
+                **{name: {"type": "string"} for name in names},
+            },
+        }
+        new = {
+            "type": "object",
+            "required": ["id", *names],
+            "additionalProperties": False,
+            "properties": old["properties"],
+        }
+        record = {"id": "1", **{name: "x" for name in names[1:]}}
+        with mock.patch.object(impact, "_BRANCH_NODE_BUDGET", 0):
+            result = scan(rows(record), old, new)
+        minimality = result.suggestion["minimality"]
+        self.assertFalse(minimality["proven"])
+        self.assertEqual("greedy", minimality["method"])
+        self.assertEqual("search-incomplete", minimality["reason"])
+        self.assertEqual(1, minimality["size"])
+        self.assertTrue(result.suggestion["certified"])
+
+    def test_deep_search_falls_back_instead_of_crashing(self):
+        # Depth is bounded by the seed cover, so a diff with hundreds of
+        # candidate changes can exceed Python's recursion limit. That must end
+        # the proof, not the scan.
+        signatures = {
+            frozenset({frozenset({f"C{index}"})}) for index in range(1, 201)
+        }
+        ordered = [SimpleNamespace(cid=f"C{index}") for index in range(1, 201)]
+        limit = sys.getrecursionlimit()
+        sys.setrecursionlimit(120)
+        try:
+            cover, _ = _branch_and_bound(signatures, ordered, 50_000)
+        finally:
+            sys.setrecursionlimit(limit)
+        self.assertIsNone(cover)
 
 
 class ExamplePrivacy(unittest.TestCase):

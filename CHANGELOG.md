@@ -9,10 +9,11 @@ All notable changes to this project are documented here. The format follows
 ### Changed
 
 - The compatibility-preserving proposal is now a minimum-cardinality cover over
-  the measured relaxation sets, proven by exhaustive search for up to 14
-  candidate changes. Above that limit it falls back to the previous greedy loop
-  and reports `not proven` with a lower bound. The text, Markdown and JSON
-  reports state the claim and the number of subsets examined.
+  the measured relaxation sets. Up to 14 candidate changes it is proven by
+  exhaustive enumeration; above that by a branch-and-bound search with a fixed
+  50,000-node budget, which falls back to the previous greedy loop and reports
+  `not proven` with a lower bound when the budget runs out. The text, Markdown
+  and JSON reports state the claim and the number of search steps examined.
 - The text report shows a detail line for every structural change and a legend
   defining the `primary` and `involved` attribution columns, so the primary
   interface no longer requires opening the schema or the source to read.
@@ -23,6 +24,11 @@ All notable changes to this project are documented here. The format follows
   to the lower change id, every relaxation is necessary, the exact-limit
   fallback is reported as unproven, and the claim appears in all three report
   formats (122 tests total, up from 109).
+- Five tests for the branch-and-bound path: a 15-candidate diff is proven, a
+  cover greedy misses is found, an exhausted budget falls back and reports
+  `search-incomplete`, a search deeper than Python's recursion limit falls back
+  instead of crashing, and the report line counts search nodes (127 tests
+  total).
 - Seven tests in `tests/test_report.py` covering the detail lines, the legend,
   the one-detail-line-per-change invariant, hidden values, format isolation and
   the no-changes case.

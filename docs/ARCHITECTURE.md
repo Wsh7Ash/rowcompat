@@ -91,11 +91,16 @@ The proposal (`_suggest`) is a minimum-cardinality cover:
    (revert the change that removes the most violations, repeat).
 2. Deduplicate the sets by signature. A record is covered by a candidate set of
    changes when one of its sufficient sets is a subset of it.
-3. Enumerate candidate subsets in increasing size and lexicographic order. The
-   first subset that covers every record is the minimum, and the number of
-   subsets examined is reported. For more than 14 candidate changes the
-   enumeration is skipped and the previous greedy loop is used, reported as
-   `not proven` with the per-record lower bound.
+3. Search for the smallest subset that covers every record. Up to 14 candidate
+   changes the subsets are enumerated in increasing size and lexicographic
+   order, so the first covering subset is the minimum and the number of subsets
+   examined is reported. Above 14 candidates a branch-and-bound search branches
+   on the uncovered records (each must be satisfied by one of its measured
+   sets), prunes with the cheapest remaining constraint, and starts from a
+   deterministic greedy cover; it is exact within a 50,000-node budget and
+   reports the number of search nodes examined. If the budget runs out, the
+   previous greedy loop supplies the proposal and the result is `not proven`
+   with the per-record lower bound.
 4. Apply the chosen reverts and **certify** by re-validating every previously
    valid record. `certified` is `not unresolved`, computed, never assumed.
 
@@ -137,8 +142,9 @@ Let `n` be records and `c` the number of candidate changes.
 - Attribution: `O(n · c)` validations for single reverts, plus `O(n · c²)` for
   pairs, only for records that need them.
 - Proposal: `O(n · c²)` validations to collect the sufficient sets, then at
-  most `2^c` subset checks (bounded by `_EXACT_COVER_LIMIT = 14`), each against
-  the deduplicated signatures.
+  most `2^c` subset checks for `c ≤ 14` (`_EXACT_COVER_LIMIT`), or a
+  branch-and-bound search bounded at `_BRANCH_NODE_BUDGET = 50,000` nodes above
+  that, each against the deduplicated signatures.
 
 Measured: 5,001 records against the bundled 10-change migration in 1.34 s on
 Python 3.13; 2,000 records that all need pair attribution in 15.1 s. The pair

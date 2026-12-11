@@ -140,7 +140,7 @@ Python 3.11+ standard library only: `json`, `csv`, `re`, `copy`,
 
 ## 14. Definition of done
 
-- 122 tests pass; `compileall` exits 0; `ruff check` is clean.
+- 127 tests pass; `compileall` exits 0; `ruff check` is clean.
 - `demo` exits 0 with a certified proposal over 10 previously valid records.
 - Every documented number in the README is reproduced by a test.
 - Unsupported keywords are refused, with a test for each refusal path.
@@ -150,9 +150,10 @@ Python 3.11+ standard library only: `json`, `csv`, `re`, `copy`,
 
 The supported subset; `$ref` inlining normalises the proposal; certification is
 dataset-relative; attribution is bounded to pairs; the relaxation is minimum
-over the measured sets and proven only for up to 14 candidate changes (above
-that it is greedy and unproven); CSV cannot express an empty string; the dataset
-is held in memory; `format` is asserted rather than annotation-only.
+over the measured sets, proven by enumeration up to 14 candidate changes and by
+branch-and-bound above that (unproven when its node budget runs out); CSV cannot
+express an empty string; the dataset is held in memory; `format` is asserted
+rather than annotation-only.
 
 ## 16. Future development opportunities
 

@@ -19,7 +19,7 @@ python -m rowcompat demo
 
 | Check | Result |
 |---|---|
-| Unit tests | **122 passed**, 0 failed |
+| Unit tests | **127 passed**, 0 failed |
 | `compileall` | exit 0 |
 | `ruff check` | clean, 0 findings |
 | `demo` | exit 0, proposal certified |
@@ -143,13 +143,51 @@ Two honest findings from building it:
   relax the same seven changes there.
 - **The claim is bounded by the measured sets.** A record that needs three or
   more reverts contributes one greedy walk's set, not every possible set, so
-  the proof is over what was measured. Above 14 candidate changes the exact
-  search is skipped and the report says `not proven` with the lower bound.
+  the proof is over what was measured. Above 14 candidate changes the search
+  switches to branch-and-bound (below); if its node budget runs out the report
+  says `not proven` with the lower bound.
 
-Six tests were added (122 total): alternatives resolve to one change, ties
-resolve to the lower change id, every relaxation is necessary (drop one and a
-record fails again), the exact-limit fallback reports `not proven`, and the
-text/Markdown/JSON reports state the claim.
+Six tests were added (122 total at that point; 127 after the branch-and-bound
+extension below): alternatives resolve to one change, ties resolve to the lower
+change id, every relaxation is necessary (drop one and a record fails again),
+the exact-limit fallback reports `not proven`, and the text/Markdown/JSON
+reports state the claim.
+
+### Branch-and-bound above 14 candidates (2026-12-11)
+
+Enumeration stops at 14 candidates because `2^14` subsets is the last size that
+is cheap to walk. Above that the search now branches on the uncovered records
+instead: each record must be satisfied by one of its measured sufficient sets,
+so the search picks the most constrained record and tries each of its sets,
+pruning a branch when the changes already chosen plus the cheapest way to
+satisfy every remaining record cannot beat the best cover found. A deterministic
+greedy cover seeds the incumbent, so the search only has to prove that nothing
+smaller exists.
+
+The budget is 50,000 search nodes, counted rather than timed, so the verdict is
+the same on every machine. When the search finishes, the result is proven
+minimum. When the budget runs out, the previous greedy loop supplies the
+proposal and the report says `not proven` with the lower bound and the reason
+`the exact search did not finish within its budget`.
+
+Measured on synthetic cover instances (records broken by pairs of changes, the
+shape that makes the cover hard):
+
+| Candidates | Constraints | Result | Nodes | Time |
+|---:|---:|---|---:|---:|
+| 20 | 30 | proven, 9 changes | 511 | 0.02 s |
+| 30 | 60 | budget exhausted, greedy fallback | 50,001 | 1.96 s |
+| 40 | 80 | budget exhausted, greedy fallback | 50,001 | 3.12 s |
+
+The first case is a real proof where enumeration would have needed up to `2^20`
+subsets. The other two are random graphs, which are close to the worst case for
+this search; they show the ceiling rather than a typical result. On the bundled
+example the enumeration path is still used, so its output is unchanged.
+
+Five tests cover the new path: a 15-candidate diff is proven, a cover that
+greedy misses is found, an exhausted budget falls back and reports
+`search-incomplete`, a search deeper than Python's recursion limit falls back
+instead of crashing, and the report line counts search nodes.
 
 ## Measured performance
 
@@ -244,4 +282,6 @@ The suite contains tests that require the tool to *not* claim things:
   metric.
 - The minimality proof is over the measured sufficient sets. It is not a proof
   that no smaller relaxation exists for a record whose true minimum needs three
-  or more reverts and whose greedy walk found a larger sufficient set.
+  or more reverts and whose greedy walk found a larger sufficient set. Above 14
+  candidates it also depends on the branch-and-bound search finishing within its
+  50,000-node budget; when it does not, the report says so.

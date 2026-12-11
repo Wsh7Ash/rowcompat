@@ -161,7 +161,7 @@ rowcompat/
 ├── report.py   text, JSON and Markdown rendering
 └── cli.py      scan / diff / demo
 examples/orders/  a 12-row dataset with a 10-change migration
-tests/            122 tests
+tests/            127 tests
 ```
 
 Data flow: dataset → reader → validator pair → classification → per-record
@@ -179,7 +179,7 @@ bash scripts/demo.sh
 
 | Check | Result |
 |---|---|
-| Unit tests | **122 passed**, 0 failed |
+| Unit tests | **127 passed**, 0 failed |
 | `ruff check` | clean |
 | `demo` | exit 0, proposal certified |
 | Proposal minimality | 7 changes, proven (461 subsets examined) |
@@ -210,12 +210,15 @@ one". Details and the defects found while building are in
 - **Attribution is bounded.** Single changes, then pairs, up to 14 candidate
   changes. A record that needs three simultaneous reverts is reported as
   `unattributed` rather than guessed.
-- **The proposal is minimum over the measured relaxation sets.** For up to 14
-  candidate changes the search is exhaustive, so the reported set is the
-  smallest one that clears every breaking record and the report proves no
-  smaller measured set does. Above 14 candidates it falls back to the previous
-  greedy loop and says `not proven`. A record that needs three or more reverts
-  contributes a greedy walk's set, which is sufficient but not proven minimal.
+- **The proposal is minimum over the measured relaxation sets.** Up to 14
+  candidate changes the search is exhaustive by enumeration, so the reported
+  set is the smallest one that clears every breaking record and the report
+  proves no smaller measured set does. Above 14 candidates it switches to a
+  branch-and-bound search with a fixed 50,000-node budget, which proves the
+  same claim whenever it finishes; if the budget runs out it falls back to the
+  previous greedy loop and says `not proven` with a lower bound. A record that
+  needs three or more reverts contributes a greedy walk's set, which is
+  sufficient but not proven minimal.
 - **CSV cannot express an empty string.** A blank cell is read as an absent
   property, which is the conservative reading; a genuinely empty string is not
   representable.

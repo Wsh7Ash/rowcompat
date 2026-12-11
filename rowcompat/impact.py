@@ -33,6 +33,11 @@ CLASSIFICATIONS = (VALID_BOTH, VALID_OLD_ONLY, VALID_NEW_ONLY, INVALID_BOTH)
 
 _PAIR_SEARCH_LIMIT = 14
 _EXACT_COVER_LIMIT = 14
+# Above the enumeration limit the cover search switches to branch-and-bound.
+# The budget is counted in search nodes rather than seconds, so the verdict is
+# deterministic: the same input either proves the same minimum or reports the
+# same "not proven" result on every machine.
+_BRANCH_NODE_BUDGET = 50_000
 _FIX_ITERATION_LIMIT = 50
 
 # The proposal search builds a fresh schema object for every candidate revert of
@@ -54,7 +59,7 @@ class _Cover:
     relaxed: list[str]
     proven: bool
     lower_bound: int
-    subsets_examined: int
+    search_steps: int
     method: str
 
 
@@ -387,10 +392,10 @@ def _minimum_cover(
 ) -> tuple[_Cover, int]:
     """Smallest measured set of relaxations that clears every failing record.
 
-    The search is exact for up to ``_EXACT_COVER_LIMIT`` candidate changes: it
-    enumerates subsets in increasing size and lexicographic order, so the first
-    covering subset is both minimum and deterministic. Above the limit it falls
-    back to the previous greedy loop and reports the result as unproven.
+    The search is exact for up to ``_EXACT_COVER_LIMIT`` candidate changes by
+    enumeration, and exact above it by branch-and-bound within
+    ``_BRANCH_NODE_BUDGET`` nodes. If the budget runs out the previous greedy
+    loop supplies a proposal and the result is reported as unproven.
 
     Returns the cover and the number of failing records for which no relaxation
     set could be measured at all.
@@ -411,30 +416,161 @@ def _minimum_cover(
     ordered = sorted(candidates, key=lambda change: _order(change.cid))
 
     if len(ordered) <= _EXACT_COVER_LIMIT:
-        examined = 0
-        for size in range(lower_bound, len(ordered) + 1):
-            for combo in itertools.combinations(ordered, size):
-                examined += 1
-                chosen = frozenset(change.cid for change in combo)
-                if all(
-                    any(option <= chosen for option in signature)
-                    for signature in signatures
-                ):
-                    return (
-                        _Cover(
-                            [change.cid for change in combo],
-                            True,
-                            lower_bound,
-                            examined,
-                            "exact",
-                        ),
-                        unresolvable,
-                    )
-        # Every signature is non-empty, so the full candidate set always covers.
-        return _Cover([], False, lower_bound, examined, "exact"), unresolvable
+        return _enumerate_cover(signatures, ordered, lower_bound), unresolvable
 
-    relaxed = _greedy_relaxation(base, failing, candidates)
-    return _Cover(relaxed, False, lower_bound, 0, "greedy"), unresolvable
+    relaxed, steps = _branch_and_bound(signatures, ordered, _BRANCH_NODE_BUDGET)
+    if relaxed is not None:
+        return _Cover(relaxed, True, lower_bound, steps, "branch-and-bound"), unresolvable
+
+    # The budget ran out before the search could prove anything, so the greedy
+    # loop supplies a usable proposal and the report says the minimum was not
+    # established.
+    fallback = _greedy_relaxation(base, failing, candidates)
+    return _Cover(fallback, False, lower_bound, steps, "greedy"), unresolvable
+
+
+def _enumerate_cover(
+    signatures: set[frozenset[frozenset[str]]],
+    ordered: list[Change],
+    lower_bound: int,
+) -> _Cover:
+    """Exhaustive search for small candidate sets.
+
+    Subsets are enumerated in increasing size and lexicographic order, so the
+    first covering subset is both minimum and the lexicographically first one.
+    """
+    examined = 0
+    for size in range(lower_bound, len(ordered) + 1):
+        for combo in itertools.combinations(ordered, size):
+            examined += 1
+            chosen = frozenset(change.cid for change in combo)
+            if all(any(option <= chosen for option in signature) for signature in signatures):
+                return _Cover(
+                    [change.cid for change in combo], True, lower_bound, examined, "exact"
+                )
+    # Every signature is non-empty, so the full candidate set always covers.
+    return _Cover([], False, lower_bound, examined, "exact")
+
+
+def _branch_and_bound(
+    signatures: set[frozenset[frozenset[str]]],
+    ordered: list[Change],
+    budget: int,
+) -> tuple[list[str] | None, int]:
+    """Exact minimum cover by branch-and-bound, for more candidates than enumeration.
+
+    Each uncovered record is a constraint that must be satisfied by including
+    one of its measured sufficient sets, so the search branches on constraints
+    rather than on individual changes. A branch is pruned when the changes
+    already chosen plus the cheapest way to satisfy every remaining constraint
+    cannot beat the best cover found so far. The search is exhaustive within
+    ``budget`` nodes; when the budget runs out it returns ``None`` and the
+    caller falls back to greedy and reports the result as unproven.
+
+    The search starts from a deterministic greedy cover, so it only has to
+    prove that no smaller cover exists. The result is therefore stable across
+    runs; the enumeration path used for small candidate sets additionally
+    guarantees the lexicographically first minimum.
+    """
+    position = {change.cid: index for index, change in enumerate(ordered)}
+
+    constraints: list[list[frozenset[str]]] = []
+    for signature in signatures:
+        options = sorted(
+            signature,
+            key=lambda option: (
+                len(option),
+                tuple(sorted(position[cid] for cid in option)),
+            ),
+        )
+        minimal: list[frozenset[str]] = []
+        for option in options:
+            if not any(kept <= option for kept in minimal):
+                minimal.append(option)
+        constraints.append(minimal)
+    constraints.sort(
+        key=lambda options: (len(options), min(len(option) for option in options))
+    )
+
+    def greedy_seed() -> tuple[int, ...]:
+        """A valid cover to prune against, chosen deterministically."""
+        chosen: set[str] = set()
+        uncovered = list(constraints)
+        while uncovered:
+            best_option: frozenset[str] | None = None
+            best_key: tuple[int, int, tuple[int, ...]] | None = None
+            for options in uncovered:
+                for option in options:
+                    gain = sum(
+                        1 for item in uncovered if any(candidate <= option for candidate in item)
+                    )
+                    key = (
+                        gain,
+                        -len(option - chosen),
+                        tuple(sorted(position[cid] for cid in option)),
+                    )
+                    if best_key is None or key > best_key:
+                        best_key, best_option = key, option
+            if best_option is None:
+                break
+            chosen |= best_option
+            uncovered = [
+                item for item in uncovered if not any(candidate <= chosen for candidate in item)
+            ]
+        return tuple(sorted(position[cid] for cid in chosen))
+
+    seed = greedy_seed()
+    best: tuple[int, ...] | None = seed
+    best_size = len(seed)
+    steps = 0
+    exhausted = False
+
+    def cheapest(uncovered: list[list[frozenset[str]]], chosen: frozenset[str]) -> int:
+        """Fewest additional changes any single remaining constraint can need."""
+        return max(min(len(option - chosen) for option in options) for options in uncovered)
+
+    def search(chosen: frozenset[str], uncovered: list[list[frozenset[str]]]) -> None:
+        nonlocal best, best_size, steps, exhausted
+        steps += 1
+        if steps > budget:
+            exhausted = True
+            return
+        if not uncovered:
+            key = tuple(sorted(position[cid] for cid in chosen))
+            if len(key) < best_size:
+                best, best_size = key, len(key)
+            return
+        # Only a strictly smaller cover is interesting: the seed already
+        # supplies a valid one, and equal-size alternatives would not change
+        # the answer.
+        if len(chosen) + cheapest(uncovered, chosen) >= best_size:
+            return
+        options = min(
+            uncovered,
+            key=lambda item: (len(item), min(len(option - chosen) for option in item)),
+        )
+        for option in options:
+            merged = chosen | option
+            remaining = [
+                item
+                for item in uncovered
+                if not any(candidate <= merged for candidate in item)
+            ]
+            search(merged, remaining)
+            if exhausted:
+                return
+
+    try:
+        search(frozenset(), constraints)
+    except RecursionError:
+        # The search is depth-first and its depth is bounded by the size of the
+        # seed cover. A diff with hundreds of candidate changes can exceed
+        # Python's recursion limit, which is a reason to stop proving, not a
+        # reason to fail the scan.
+        return None, steps
+    if exhausted or best is None:
+        return None, steps
+    return [ordered[index].cid for index in best], steps
 
 
 def _greedy_relaxation(
@@ -519,7 +655,7 @@ def _suggest(
     elif unresolvable:
         reason = "unresolvable"
     elif cover.method == "greedy":
-        reason = "candidate-limit"
+        reason = "search-incomplete"
     else:
         reason = None
 
@@ -545,7 +681,7 @@ def _suggest(
             "method": cover.method,
             "size": len(cover.relaxed),
             "lower_bound": cover.lower_bound,
-            "subsets_examined": cover.subsets_examined,
+            "search_steps": cover.search_steps,
             "candidate_changes": len(candidates),
             "unresolvable_records": unresolvable,
             "build_errors": build_errors,

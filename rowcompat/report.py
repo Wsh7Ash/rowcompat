@@ -241,7 +241,7 @@ def render(result: ScanResult, fmt: str, *, show_values: bool = False) -> str:
 
 
 _REASON_TEXT = {
-    "candidate-limit": "more candidate changes than the exact search accepts",
+    "search-incomplete": "the exact search did not finish within its budget",
     "unresolvable": "some breaking records have no measured relaxation set",
     "build-error": "a relaxation could not be applied",
 }
@@ -256,9 +256,10 @@ def _minimality_line(suggestion: dict) -> str | None:
     if size == 0:
         return "no measured relaxation set covers every breaking record"
     if minimality["proven"]:
+        unit = "search nodes" if minimality["method"] == "branch-and-bound" else "subsets"
         return (
             f"{size} changes, proven (no smaller measured set covers every breaking "
-            f"record; {minimality['subsets_examined']} subsets examined)"
+            f"record; {minimality['search_steps']} {unit} examined)"
         )
     reason = _REASON_TEXT.get(minimality["reason"], "the search was not exhaustive")
     return (

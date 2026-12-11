@@ -9,7 +9,7 @@ sys.path.insert(0, str(ROOT))
 
 from rowcompat.impact import scan
 from rowcompat.reader import read_records
-from rowcompat.report import render, render_text
+from rowcompat.report import _minimality_line, render, render_text
 
 EXAMPLES = ROOT / "examples" / "orders"
 
@@ -76,7 +76,7 @@ class TextReportReadability(unittest.TestCase):
         self.assertTrue(minimality["proven"])
         self.assertEqual(7, minimality["size"])
         self.assertLessEqual(minimality["lower_bound"], minimality["size"])
-        self.assertGreater(minimality["subsets_examined"], 0)
+        self.assertGreater(minimality["search_steps"], 0)
 
     def test_values_remain_hidden_by_default(self):
         self.assertIn("values hidden", self.text)
@@ -89,6 +89,41 @@ class TextReportReadability(unittest.TestCase):
         self.assertEqual(10, len(payload["changes"]))
         self.assertIn("detail", payload["changes"][0])
         self.assertNotIn("primary  =", render(self.result, "markdown"))
+
+
+class MinimalityLine(unittest.TestCase):
+    def test_branch_and_bound_counts_search_nodes(self):
+        line = _minimality_line(
+            {
+                "minimality": {
+                    "size": 3,
+                    "proven": True,
+                    "method": "branch-and-bound",
+                    "search_steps": 42,
+                    "lower_bound": 2,
+                    "reason": None,
+                }
+            }
+        )
+        self.assertIn("3 changes, proven", line)
+        self.assertIn("42 search nodes examined", line)
+
+    def test_exhausted_budget_names_the_reason(self):
+        line = _minimality_line(
+            {
+                "minimality": {
+                    "size": 4,
+                    "proven": False,
+                    "method": "greedy",
+                    "search_steps": 50001,
+                    "lower_bound": 2,
+                    "reason": "search-incomplete",
+                }
+            }
+        )
+        self.assertIn("not proven", line)
+        self.assertIn("did not finish within its budget", line)
+        self.assertIn("lower bound 2", line)
 
 
 class NoChanges(unittest.TestCase):
