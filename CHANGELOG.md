@@ -8,15 +8,24 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- The text report now shows a detail line for every structural change and a
-  legend defining the `primary` and `involved` attribution columns, so the
-  primary interface no longer requires opening the schema or the source to read.
+- The compatibility-preserving proposal is now a minimum-cardinality cover over
+  the measured relaxation sets, proven by exhaustive search for up to 14
+  candidate changes. Above that limit it falls back to the previous greedy loop
+  and reports `not proven` with a lower bound. The text, Markdown and JSON
+  reports state the claim and the number of subsets examined.
+- The text report shows a detail line for every structural change and a legend
+  defining the `primary` and `involved` attribution columns, so the primary
+  interface no longer requires opening the schema or the source to read.
 
 ### Added
 
+- Six tests for the proposal: alternatives resolve to one change, ties resolve
+  to the lower change id, every relaxation is necessary, the exact-limit
+  fallback is reported as unproven, and the claim appears in all three report
+  formats (122 tests total, up from 109).
 - Seven tests in `tests/test_report.py` covering the detail lines, the legend,
   the one-detail-line-per-change invariant, hidden values, format isolation and
-  the no-changes case (116 tests total, up from 109).
+  the no-changes case.
 
 ## [0.1.0] — 2026-12-09
 

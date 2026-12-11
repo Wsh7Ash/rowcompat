@@ -87,7 +87,7 @@ is what this project implements.
 | `apply_revert` | One change undone on a copy of a schema |
 | `scan` | Records plus two schemas to a complete `ScanResult` |
 | `_minimal_reverts` | The changes needed to clear one record |
-| `_suggest` | Greedy relaxation plus certification |
+| `_suggest` | Minimum-cardinality relaxation plus certification |
 | `read_records` | Text to records, line numbers and unreadable lines |
 
 ## 9. Data flow
@@ -98,7 +98,7 @@ dataset ──> reader ──> records (line, object)
 old schema ──> Validator ─┼─> classification
 new schema ──> Validator ─┘        │
                                    ├─> attribution (revert + revalidate)
-                                   ├─> proposal (greedy + certify)
+                                   ├─> proposal (minimum cover + certify)
                                    └─> report (text / json / markdown)
 ```
 
@@ -140,7 +140,7 @@ Python 3.11+ standard library only: `json`, `csv`, `re`, `copy`,
 
 ## 14. Definition of done
 
-- 109 tests pass; `compileall` exits 0; `ruff check` is clean.
+- 122 tests pass; `compileall` exits 0; `ruff check` is clean.
 - `demo` exits 0 with a certified proposal over 10 previously valid records.
 - Every documented number in the README is reproduced by a test.
 - Unsupported keywords are refused, with a test for each refusal path.
@@ -149,16 +149,15 @@ Python 3.11+ standard library only: `json`, `csv`, `re`, `copy`,
 ## 15. Known limitations
 
 The supported subset; `$ref` inlining normalises the proposal; certification is
-dataset-relative; attribution is bounded to pairs; the relaxation is greedy and
-not unique; CSV cannot express an empty string; the dataset is held in memory;
-`format` is asserted rather than annotation-only.
+dataset-relative; attribution is bounded to pairs; the relaxation is minimum
+over the measured sets and proven only for up to 14 candidate changes (above
+that it is greedy and unproven); CSV cannot express an empty string; the dataset
+is held in memory; `format` is asserted rather than annotation-only.
 
 ## 16. Future development opportunities
 
 - A `--baseline` mode that compares two datasets rather than two schemas.
 - Sampling with a stable hash, so a large export can be gated on a
   representative subset reproducibly.
-- Reporting the *minimum* relaxation set rather than a greedy one, at a higher
-  search cost.
 - A JSON Schema output mode that preserves `$defs` instead of inlining.
 - Adapters that read a schema from an OpenAPI document or a database catalog.

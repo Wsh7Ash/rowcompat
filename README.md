@@ -22,7 +22,7 @@ not, what is the smallest change that makes it safe?*
 |---|---|
 | How many rows break? | Four-way classification: valid under both, valid today only (breaking), valid under the new schema only, invalid under both |
 | Why did this row break? | The change id, measured by re-validating the row with exactly that change reverted |
-| What would not break anything? | A proposed schema, certified by re-validating every previously valid row against it |
+| What would not break anything? | A minimum-cardinality proposed schema, certified by re-validating every previously valid row against it |
 
 ## How attribution works
 
@@ -73,11 +73,12 @@ ATTRIBUTION  which change explains how many breaking records
 
 COMPATIBILITY-PRESERVING SCHEMA
   certified: every record valid under the old schema is accepted (10 records)
+  minimum: 7 changes, proven (no smaller measured set covers every breaking record; 461 subsets examined)
   relaxed:
     C2  properties.currency.enum["GBP"]         enum-value-removed
     ...
   retained tightenings: C7, C9
-  note: this is the most compatible schema, not automatically the right one; a relaxation is a product decision.
+  note: this is the smallest measured relaxation, not automatically the right one; a relaxation is a product decision.
 ```
 
 The full output is in [`RESULTS.md`](RESULTS.md).
@@ -160,11 +161,11 @@ rowcompat/
 ├── report.py   text, JSON and Markdown rendering
 └── cli.py      scan / diff / demo
 examples/orders/  a 12-row dataset with a 10-change migration
-tests/            109 tests
+tests/            122 tests
 ```
 
 Data flow: dataset → reader → validator pair → classification → per-record
-revert-and-revalidate → attribution → greedy relaxation → certification →
+revert-and-revalidate → attribution → minimum relaxation → certification →
 report. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## Testing and observed results
@@ -178,9 +179,10 @@ bash scripts/demo.sh
 
 | Check | Result |
 |---|---|
-| Unit tests | **109 passed**, 0 failed |
+| Unit tests | **122 passed**, 0 failed |
 | `ruff check` | clean |
 | `demo` | exit 0, proposal certified |
+| Proposal minimality | 7 changes, proven (461 subsets examined) |
 | 5,001-record scan | 1.34 s |
 | 2,000 records all needing pair attribution | 15.1 s |
 | CSV export of the example | identical counts and retained set to JSONL |
@@ -208,10 +210,12 @@ one". Details and the defects found while building are in
 - **Attribution is bounded.** Single changes, then pairs, up to 14 candidate
   changes. A record that needs three simultaneous reverts is reported as
   `unattributed` rather than guessed.
-- **The proposal is greedy.** It relaxes the change that unblocks the most
-  records first. A different relaxation order can produce a different, equally
-  certified schema; the output is deterministic for a given input but not
-  unique.
+- **The proposal is minimum over the measured relaxation sets.** For up to 14
+  candidate changes the search is exhaustive, so the reported set is the
+  smallest one that clears every breaking record and the report proves no
+  smaller measured set does. Above 14 candidates it falls back to the previous
+  greedy loop and says `not proven`. A record that needs three or more reverts
+  contributes a greedy walk's set, which is sufficient but not proven minimal.
 - **CSV cannot express an empty string.** A blank cell is read as an absent
   property, which is the conservative reading; a genuinely empty string is not
   representable.

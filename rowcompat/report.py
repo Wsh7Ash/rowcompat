@@ -124,6 +124,9 @@ def render_text(result: ScanResult, *, show_values: bool = False) -> str:
                 "  NOT certified: "
                 f"{suggestion['unresolved_records']} previously valid records are still rejected"
             )
+        minimum = _minimality_line(suggestion)
+        if minimum is not None:
+            lines.append("  minimum: " + minimum)
         if suggestion["relaxed"]:
             lines.append("  relaxed:")
             for item in suggestion["relaxed"]:
@@ -133,8 +136,8 @@ def render_text(result: ScanResult, *, show_values: bool = False) -> str:
         if suggestion["retained"]:
             lines.append("  retained tightenings: " + ", ".join(item["id"] for item in suggestion["retained"]))
         lines.append(
-            "  note: this is the most compatible schema, not automatically the right one; "
-            "a relaxation is a product decision."
+            "  note: this is the smallest measured relaxation, not automatically the right "
+            "one; a relaxation is a product decision."
         )
     return "\n".join(lines).rstrip() + "\n"
 
@@ -207,6 +210,10 @@ def render_markdown(result: ScanResult, *, show_values: bool = False) -> str:
             "Certified: "
             + ("yes" if suggestion["certified"] else f"no ({suggestion['unresolved_records']} still rejected)")
         )
+        minimum = _minimality_line(suggestion)
+        if minimum is not None:
+            lines.append("")
+            lines.append("Minimum: " + minimum)
         lines.append("")
         if suggestion["relaxed"]:
             for item in suggestion["relaxed"]:
@@ -231,6 +238,33 @@ def render(result: ScanResult, fmt: str, *, show_values: bool = False) -> str:
     if fmt == "json":
         return render_json(result)
     raise ValueError(f"unknown report format {fmt!r}")
+
+
+_REASON_TEXT = {
+    "candidate-limit": "more candidate changes than the exact search accepts",
+    "unresolvable": "some breaking records have no measured relaxation set",
+    "build-error": "a relaxation could not be applied",
+}
+
+
+def _minimality_line(suggestion: dict) -> str | None:
+    """One line stating what the proposal's minimality claim actually is."""
+    minimality = suggestion.get("minimality")
+    if not minimality:
+        return None
+    size = minimality["size"]
+    if size == 0:
+        return "no measured relaxation set covers every breaking record"
+    if minimality["proven"]:
+        return (
+            f"{size} changes, proven (no smaller measured set covers every breaking "
+            f"record; {minimality['subsets_examined']} subsets examined)"
+        )
+    reason = _REASON_TEXT.get(minimality["reason"], "the search was not exhaustive")
+    return (
+        f"not proven ({reason}); {size} changes relaxed, "
+        f"lower bound {minimality['lower_bound']}"
+    )
 
 
 def _percent(part: int, whole: int) -> str:

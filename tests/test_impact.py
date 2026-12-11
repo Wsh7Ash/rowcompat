@@ -184,6 +184,99 @@ class Suggestion(unittest.TestCase):
         self.assertIsNone(result.suggestion)
 
 
+class MinimumCover(unittest.TestCase):
+    def test_alternatives_resolve_to_one_change(self):
+        # A record with `legacy` is rejected by two changes at once: the new
+        # `additionalProperties: false` and the removal of `legacy` from
+        # `properties`. Reverting either one clears it, so the minimum is one
+        # change, not two, and the search must say so.
+        old = {
+            "type": "object",
+            "properties": {"id": {"type": "string"}, "legacy": {"type": "string"}},
+        }
+        new = {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {"id": {"type": "string"}},
+        }
+        result = scan(rows({"id": "1", "legacy": "x"}), old, new)
+        suggestion = result.suggestion
+        self.assertEqual(1, suggestion["minimality"]["size"])
+        self.assertEqual(1, suggestion["minimality"]["lower_bound"])
+        self.assertTrue(suggestion["minimality"]["proven"])
+        self.assertTrue(suggestion["certified"])
+        self.assertEqual(1, len(suggestion["relaxed"]))
+
+    def test_tie_resolves_to_the_lower_change_id(self):
+        # Two changes each clear the record; the tie must resolve by change id,
+        # not by set iteration order.
+        old = {
+            "type": "object",
+            "properties": {"id": {"type": "string"}, "legacy": {"type": "string"}},
+        }
+        new = {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {"id": {"type": "string"}},
+        }
+        result = scan(rows({"id": "1", "legacy": "x"}), old, new)
+        self.assertEqual(["C1"], [item["id"] for item in result.suggestion["relaxed"]])
+
+    def test_every_relaxation_is_necessary(self):
+        # Inclusion-minimality, checked directly: drop one relaxation from the
+        # proposal and at least one previously valid record must fail again.
+        from rowcompat.diff import apply_revert
+        from rowcompat.schema import inline_refs
+
+        records = rows(
+            {"id": "1", "email": "bad", "tier": "pro"},
+            {"id": "2", "tier": "free", "discount": 99},
+        )
+        result = scan(records, OLD, NEW)
+        suggestion = result.suggestion
+        by_id = {change.cid: change for change in result.changes}
+        base = inline_refs(NEW)
+        relaxed = [item["id"] for item in suggestion["relaxed"]]
+        self.assertGreater(len(relaxed), 1)
+        for omitted in relaxed:
+            current = base
+            for cid in relaxed:
+                if cid != omitted:
+                    current = apply_revert(current, by_id[cid])
+            validator = Validator(current)
+            self.assertTrue(
+                any(not validator.is_valid(record) for _, record in records),
+                f"{omitted} was relaxed but no record needs it",
+            )
+
+    def test_above_the_exact_limit_the_claim_is_not_proven(self):
+        names = [f"f{index:02d}" for index in range(15)]
+        old = {
+            "type": "object",
+            "required": ["id"],
+            "additionalProperties": False,
+            "properties": {
+                "id": {"type": "string"},
+                **{name: {"type": "string"} for name in names},
+            },
+        }
+        new = {
+            "type": "object",
+            "required": ["id", *names],
+            "additionalProperties": False,
+            "properties": old["properties"],
+        }
+        record = {"id": "1", **{name: "x" for name in names[1:]}}
+        result = scan(rows(record), old, new)
+        minimality = result.suggestion["minimality"]
+        self.assertFalse(minimality["proven"])
+        self.assertEqual("greedy", minimality["method"])
+        self.assertEqual("candidate-limit", minimality["reason"])
+        self.assertEqual(1, minimality["size"])
+        self.assertEqual(1, minimality["lower_bound"])
+        self.assertTrue(result.suggestion["certified"])
+
+
 class ExamplePrivacy(unittest.TestCase):
     def test_values_are_hidden_by_default(self):
         result = scan(rows({"id": "1", "email": "secret@example.com", "tier": "pro"}), OLD, NEW)

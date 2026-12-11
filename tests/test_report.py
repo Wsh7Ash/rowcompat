@@ -60,6 +60,24 @@ class TextReportReadability(unittest.TestCase):
         first_row = self.text.index("  C2  properties.currency.enum")
         self.assertLess(legend, first_row)
 
+    def test_minimum_line_states_the_claim(self):
+        self.assertIn(
+            "  minimum: 7 changes, proven (no smaller measured set covers every "
+            "breaking record;",
+            self.text,
+        )
+        self.assertIn("subsets examined)", self.text)
+
+    def test_minimum_line_is_in_markdown_and_json(self):
+        markdown = render(self.result, "markdown")
+        self.assertIn("Minimum: 7 changes, proven", markdown)
+        payload = json.loads(render(self.result, "json"))
+        minimality = payload["suggestion"]["minimality"]
+        self.assertTrue(minimality["proven"])
+        self.assertEqual(7, minimality["size"])
+        self.assertLessEqual(minimality["lower_bound"], minimality["size"])
+        self.assertGreater(minimality["subsets_examined"], 0)
+
     def test_values_remain_hidden_by_default(self):
         self.assertIn("values hidden", self.text)
         self.assertNotIn("secret", self.text)

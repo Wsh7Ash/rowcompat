@@ -32,6 +32,7 @@ INVALID_BOTH = "invalid-both"
 CLASSIFICATIONS = (VALID_BOTH, VALID_OLD_ONLY, VALID_NEW_ONLY, INVALID_BOTH)
 
 _PAIR_SEARCH_LIMIT = 14
+_EXACT_COVER_LIMIT = 14
 _FIX_ITERATION_LIMIT = 50
 
 # The proposal search builds a fresh schema object for every candidate revert of
@@ -45,6 +46,15 @@ _VALIDATOR_CACHE: dict[int, tuple[Any, Validator]] = {}
 @dataclass
 class Attribution:
     change_ids: list[str]
+    method: str
+
+
+@dataclass
+class _Cover:
+    relaxed: list[str]
+    proven: bool
+    lower_bound: int
+    subsets_examined: int
     method: str
 
 
@@ -219,22 +229,36 @@ def _attribute(
 
     if 1 < len(candidates) <= _PAIR_SEARCH_LIMIT:
         for left, right in itertools.combinations(candidates, 2):
-            key = (left.cid, right.cid)
-            if key not in pair_revert:
-                first = single_revert.get(left.cid)
-                second = single_revert.get(right.cid)
-                combined = None
-                if first is not None and second is not None:
-                    try:
-                        combined = apply_revert(first, right)
-                    except SchemaError:
-                        combined = None
-                pair_revert[key] = combined
-            combined = pair_revert[key]
+            combined = _pair_schema(left, right, single_revert, pair_revert)
             if combined is not None and _validates(combined, record):
                 return Attribution(sorted([left.cid, right.cid], key=_order), "two-change")
 
     return Attribution([], "unattributed")
+
+
+def _pair_schema(
+    left: Change,
+    right: Change,
+    single_revert: dict[str, Any],
+    pair_revert: dict[tuple[str, str], Any],
+) -> Any:
+    """The schema produced by reverting ``left`` and then ``right``.
+
+    A pair of reverts produces the same schema for every record, so the result
+    is cached and reused. ``None`` means the pair cannot be built.
+    """
+    key = (left.cid, right.cid)
+    if key not in pair_revert:
+        first = single_revert.get(left.cid)
+        second = single_revert.get(right.cid)
+        combined = None
+        if first is not None and second is not None:
+            try:
+                combined = apply_revert(first, right)
+            except SchemaError:
+                combined = None
+        pair_revert[key] = combined
+    return pair_revert[key]
 
 
 def _minimal_reverts(
@@ -319,28 +343,117 @@ def _value_at(record: Any, path: str) -> Any:
     return node
 
 
-def _suggest(
-    new_norm: Any,
-    old_pass_records: list[tuple[int, Mapping[str, Any]]],
+def _sufficient_sets(
+    record: Mapping[str, Any],
     candidates: list[Change],
-    by_id: dict[str, Change],
-) -> dict:
-    """Greedily relax the changes that break the most previously valid records.
+    base: Any,
+    single_revert: dict[str, Any],
+    pair_revert: dict[tuple[str, str], Any],
+) -> list[frozenset[str]]:
+    """Every measured set of reverts that makes ``record`` pass again.
 
-    The proposal is verified by re-validating every previously valid record
-    against it. When that verification fails, the result says so instead of
-    being presented as safe.
+    Singles and pairs are exhaustive for their sizes. A record that needs more
+    than two reverts contributes the greedy walk's set, which is sufficient but
+    not proven minimal; the cover search treats it as one option, not as the
+    only one.
     """
+    singles = [
+        change.cid
+        for change in candidates
+        if _validates(single_revert.get(change.cid), record)
+    ]
+    if singles:
+        return [frozenset((cid,)) for cid in singles]
+
+    pairs: list[frozenset[str]] = []
+    if 1 < len(candidates) <= _PAIR_SEARCH_LIMIT:
+        for left, right in itertools.combinations(candidates, 2):
+            combined = _pair_schema(left, right, single_revert, pair_revert)
+            if combined is not None and _validates(combined, record):
+                pairs.append(frozenset((left.cid, right.cid)))
+    if pairs:
+        return pairs
+
+    walk = _minimal_reverts(record, candidates, base)
+    return [frozenset(walk)] if walk else []
+
+
+def _minimum_cover(
+    failing: list[Mapping[str, Any]],
+    candidates: list[Change],
+    base: Any,
+    single_revert: dict[str, Any],
+    pair_revert: dict[tuple[str, str], Any],
+) -> tuple[_Cover, int]:
+    """Smallest measured set of relaxations that clears every failing record.
+
+    The search is exact for up to ``_EXACT_COVER_LIMIT`` candidate changes: it
+    enumerates subsets in increasing size and lexicographic order, so the first
+    covering subset is both minimum and deterministic. Above the limit it falls
+    back to the previous greedy loop and reports the result as unproven.
+
+    Returns the cover and the number of failing records for which no relaxation
+    set could be measured at all.
+    """
+    signatures: set[frozenset[frozenset[str]]] = set()
+    unresolvable = 0
+    for record in failing:
+        sets = _sufficient_sets(record, candidates, base, single_revert, pair_revert)
+        if not sets:
+            unresolvable += 1
+            continue
+        signatures.add(frozenset(sets))
+
+    if not signatures:
+        return _Cover([], True, 0, 0, "exact"), unresolvable
+
+    lower_bound = max(min(len(option) for option in signature) for signature in signatures)
+    ordered = sorted(candidates, key=lambda change: _order(change.cid))
+
+    if len(ordered) <= _EXACT_COVER_LIMIT:
+        examined = 0
+        for size in range(lower_bound, len(ordered) + 1):
+            for combo in itertools.combinations(ordered, size):
+                examined += 1
+                chosen = frozenset(change.cid for change in combo)
+                if all(
+                    any(option <= chosen for option in signature)
+                    for signature in signatures
+                ):
+                    return (
+                        _Cover(
+                            [change.cid for change in combo],
+                            True,
+                            lower_bound,
+                            examined,
+                            "exact",
+                        ),
+                        unresolvable,
+                    )
+        # Every signature is non-empty, so the full candidate set always covers.
+        return _Cover([], False, lower_bound, examined, "exact"), unresolvable
+
+    relaxed = _greedy_relaxation(base, failing, candidates)
+    return _Cover(relaxed, False, lower_bound, 0, "greedy"), unresolvable
+
+
+def _greedy_relaxation(
+    base: Any,
+    failing: list[Mapping[str, Any]],
+    candidates: list[Change],
+) -> list[str]:
+    """Fallback for more candidate changes than the exact search will take."""
     relaxed: list[str] = []
-    current = copy.deepcopy(new_norm)
+    current = copy.deepcopy(base)
     remaining = list(candidates)
+    by_id = {change.cid: change for change in candidates}
 
     for _ in range(_FIX_ITERATION_LIMIT):
-        failing = [record for _, record in old_pass_records if not _validates(current, record)]
-        if not failing:
+        still_failing = [record for record in failing if not _validates(current, record)]
+        if not still_failing:
             break
         votes: Counter[str] = Counter()
-        for record in failing:
+        for record in still_failing:
             for cid in _minimal_reverts(record, remaining, current):
                 votes[cid] += 1
         if not votes:
@@ -355,9 +468,61 @@ def _suggest(
             break
         relaxed.append(cid)
         remaining = [item for item in remaining if item.cid != cid]
+    return relaxed
+
+
+def _suggest(
+    new_norm: Any,
+    old_pass_records: list[tuple[int, Mapping[str, Any]]],
+    candidates: list[Change],
+    by_id: dict[str, Change],
+) -> dict:
+    """Propose the smallest measured set of relaxations that clears every record.
+
+    The proposal is verified by re-validating every previously valid record
+    against it. When that verification fails, the result says so instead of
+    being presented as safe.
+    """
+    failing = [
+        record for _, record in old_pass_records if not _validates(new_norm, record)
+    ]
+
+    single_revert: dict[str, Any] = {}
+    for change in candidates:
+        try:
+            single_revert[change.cid] = apply_revert(new_norm, change)
+        except SchemaError:
+            continue
+    pair_revert: dict[tuple[str, str], Any] = {}
+
+    cover, unresolvable = _minimum_cover(
+        failing, candidates, new_norm, single_revert, pair_revert
+    )
+
+    current = copy.deepcopy(new_norm)
+    build_errors: list[str] = []
+    for cid in cover.relaxed:
+        change = by_id.get(cid)
+        if change is None:
+            build_errors.append(cid)
+            continue
+        try:
+            current = apply_revert(current, change)
+        except SchemaError:
+            build_errors.append(cid)
 
     unresolved = [line for line, record in old_pass_records if not _validates(current, record)]
-    retained = [change.cid for change in candidates if change.cid not in relaxed]
+    retained = [change.cid for change in candidates if change.cid not in cover.relaxed]
+
+    if build_errors:
+        reason = "build-error"
+    elif unresolvable:
+        reason = "unresolvable"
+    elif cover.method == "greedy":
+        reason = "candidate-limit"
+    else:
+        reason = None
+
     return {
         "certified": not unresolved,
         "old_valid_records": len(old_pass_records),
@@ -370,10 +535,21 @@ def _suggest(
                 "kind": by_id[cid].kind,
                 "detail": by_id[cid].detail,
             }
-            for cid in sorted(relaxed, key=_order)
+            for cid in sorted(cover.relaxed, key=_order)
         ],
         "retained": [
             {"id": cid, "path": by_id[cid].path, "kind": by_id[cid].kind} for cid in retained
         ],
+        "minimality": {
+            "proven": cover.proven and reason is None,
+            "method": cover.method,
+            "size": len(cover.relaxed),
+            "lower_bound": cover.lower_bound,
+            "subsets_examined": cover.subsets_examined,
+            "candidate_changes": len(candidates),
+            "unresolvable_records": unresolvable,
+            "build_errors": build_errors,
+            "reason": reason,
+        },
         "schema": current,
     }

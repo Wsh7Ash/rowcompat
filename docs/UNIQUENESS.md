@@ -54,8 +54,9 @@ values. Only the data can decide, and only the diff can explain.
 ## Honest limits of the claim
 
 - This is an assembly of known techniques (structural diff, revert-and-retest,
-  greedy relaxation with verification), not a new algorithm. The contribution is
-  the combination and the refusal discipline, not novel theory.
+  minimum-cardinality relaxation with an exhaustive proof over the measured
+  sets), not a new algorithm. The contribution is the combination and the
+  refusal discipline, not novel theory.
 - The comparison above is from documentation. A tool that does record-level
   impact analysis under a different name may exist; the search performed for
   this project did not find one, which is weaker than proving none exists.

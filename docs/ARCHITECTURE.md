@@ -83,18 +83,21 @@ Attribution for a breaking record:
    candidates, i.e. at most 91 pairs). Method `two-change`.
 3. Otherwise `unattributed`, with no cause ids. Never guessed.
 
-The proposal (`_suggest`) is a greedy loop:
+The proposal (`_suggest`) is a minimum-cardinality cover:
 
-1. Find the previously valid records the current proposal still rejects.
-2. For each, compute a **minimal revert set**: repeatedly revert the change that
-   removes the most violations, stopping when the record passes or nothing
-   helps. This is what lets a record broken by a missing required property *and*
-   a tightened bound contribute both changes instead of none.
-3. Vote: relax the change that appears in the most minimal sets (ties broken by
-   change id, so the result is deterministic).
-4. Repeat until nothing fails or no relaxation helps.
-5. **Certify** by re-validating every previously valid record against the final
-   schema. `certified` is `not unresolved`, computed, never assumed.
+1. For each previously valid record the new schema rejects, collect every
+   measured **sufficient set** of reverts: each single change that clears it,
+   each pair that clears it, or — when neither exists — the greedy walk's set
+   (revert the change that removes the most violations, repeat).
+2. Deduplicate the sets by signature. A record is covered by a candidate set of
+   changes when one of its sufficient sets is a subset of it.
+3. Enumerate candidate subsets in increasing size and lexicographic order. The
+   first subset that covers every record is the minimum, and the number of
+   subsets examined is reported. For more than 14 candidate changes the
+   enumeration is skipped and the previous greedy loop is used, reported as
+   `not proven` with the per-record lower bound.
+4. Apply the chosen reverts and **certify** by re-validating every previously
+   valid record. `certified` is `not unresolved`, computed, never assumed.
 
 `retained` is every candidate that was not relaxed — the tightenings that broke
 nothing in this dataset.
@@ -133,7 +136,9 @@ Let `n` be records and `c` the number of candidate changes.
 - Classification: `O(n)` validations against two schemas.
 - Attribution: `O(n · c)` validations for single reverts, plus `O(n · c²)` for
   pairs, only for records that need them.
-- Proposal: at most `c` relaxation rounds, each costing `O(n · c)` validations.
+- Proposal: `O(n · c²)` validations to collect the sufficient sets, then at
+  most `2^c` subset checks (bounded by `_EXACT_COVER_LIMIT = 14`), each against
+  the deduplicated signatures.
 
 Measured: 5,001 records against the bundled 10-change migration in 1.34 s on
 Python 3.13; 2,000 records that all need pair attribution in 15.1 s. The pair
@@ -151,7 +156,8 @@ and an unbounded memo would grow with the dataset.
 - Violations are sorted.
 - Changes are sorted before ids are assigned.
 - Attribution lists are sorted by change id.
-- Votes are broken by change id.
+- Subsets are enumerated in lexicographic order, so ties resolve to the lowest
+  change ids.
 - JSON output uses `sort_keys=True`.
 
 No set iteration order, hash seed or wall-clock value reaches the output.

@@ -1,9 +1,10 @@
 # Results — rowcompat
 
-Observed on 2026-12-09 locally on Windows, Python 3.13.15, and re-verified on
-2026-12-10 (Python 3.13.15) after the text-report readability change. The GitHub
-Actions workflow runs the same suite on Ubuntu with Python 3.11–3.13. Nothing
-here is projected.
+Observed on 2026-12-09 locally on Windows, Python 3.13.15, re-verified on
+2026-12-10 after the text-report readability change, and re-verified again on
+2026-12-11 after the minimum-cardinality proposal change. The GitHub Actions
+workflow runs the same suite on Ubuntu with Python 3.11–3.13. Nothing here is
+projected.
 
 ## Commands
 
@@ -18,7 +19,7 @@ python -m rowcompat demo
 
 | Check | Result |
 |---|---|
-| Unit tests | **116 passed**, 0 failed |
+| Unit tests | **122 passed**, 0 failed |
 | `compileall` | exit 0 |
 | `ruff check` | clean, 0 findings |
 | `demo` | exit 0, proposal certified |
@@ -27,6 +28,7 @@ python -m rowcompat demo
 | Breaking records | 8 of 10 previously valid (80.0%) |
 | Attributed | 8 of 8 (`single-change=6`, `two-change=2`, `unattributed=0`) |
 | Certified proposal | 10 of 10 previously valid records accepted |
+| Proposal minimality | 7 changes, proven (461 subsets examined) |
 
 ## Observed demo output
 
@@ -82,6 +84,7 @@ EXAMPLES (values hidden; pass --show-values to include them)
 
 COMPATIBILITY-PRESERVING SCHEMA
   certified: every record valid under the old schema is accepted (10 records)
+  minimum: 7 changes, proven (no smaller measured set covers every breaking record; 461 subsets examined)
   relaxed:
     C2  properties.currency.enum["GBP"]         enum-value-removed
     C3  properties.currency.enum["SAR"]         enum-value-removed
@@ -91,7 +94,8 @@ COMPATIBILITY-PRESERVING SCHEMA
     C8  properties.total.multipleOf             multiple-of-added
     C10 required[phone]                         required-added
   retained tightenings: C7, C9
-  note: this is the most compatible schema, not automatically the right one; a relaxation is a product decision.
+  note: this is the smallest measured relaxation, not automatically the right one; a relaxation is a product decision.
+
 ```
 
 Two records are valid under both schemas, so they are not breaking and are not
@@ -114,6 +118,38 @@ position before the rows, the one-detail-line-per-change invariant, hidden
 values by default, the absence of the legend from the JSON and Markdown formats,
 and the no-changes case. The demo output was verified byte-identical across two
 runs after the change.
+
+## Minimum-cardinality proposal (2026-12-11)
+
+The proposal used to be a greedy loop: relax the change that unblocks the most
+records, repeat, then certify. It was certified but not proven minimum, and the
+README said so. The search is now an exact minimum-cardinality cover over the
+measured sufficient relaxation sets: for each breaking record, the sets of
+reverts that clear it (singles, pairs, or a greedy walk for harder records) are
+collected, then subsets of changes are enumerated in increasing size and
+lexicographic order. The first subset that covers every record is the answer,
+and the report states the proof: `no smaller measured set covers every breaking
+record; 461 subsets examined`.
+
+Two honest findings from building it:
+
+- **Greedy already produced the minimum on every case tested.** In this diff
+  structure a record's sufficient sets are largely forced: a record that
+  violates two changes needs both reverted, and the `additionalProperties` /
+  `property-removed` pair gives two alternatives that both clear the same
+  record. The constructed counterexamples either collapsed to the same set or
+  were not real alternatives. The change therefore buys a **proof and a stable
+  tie-break**, not a smaller proposal on the bundled example: both algorithms
+  relax the same seven changes there.
+- **The claim is bounded by the measured sets.** A record that needs three or
+  more reverts contributes one greedy walk's set, not every possible set, so
+  the proof is over what was measured. Above 14 candidate changes the exact
+  search is skipped and the report says `not proven` with the lower bound.
+
+Six tests were added (122 total): alternatives resolve to one change, ties
+resolve to the lower change id, every relaxation is necessary (drop one and a
+record fails again), the exact-limit fallback reports `not proven`, and the
+text/Markdown/JSON reports state the claim.
 
 ## Measured performance
 
@@ -206,3 +242,6 @@ The suite contains tests that require the tool to *not* claim things:
 - Coverage was not measured. The test count is exact; the claim "the suite
   covers the refusal paths" is a reading of the test names, not a computed
   metric.
+- The minimality proof is over the measured sufficient sets. It is not a proof
+  that no smaller relaxation exists for a record whose true minimum needs three
+  or more reverts and whose greedy walk found a larger sufficient set.
