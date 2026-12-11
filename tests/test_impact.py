@@ -280,7 +280,9 @@ class MinimumCover(unittest.TestCase):
         self.assertIsNone(minimality["reason"])
         self.assertEqual(1, minimality["size"])
         self.assertEqual(1, minimality["lower_bound"])
-        self.assertGreater(minimality["search_steps"], 0)
+        # The seed is already minimum, so the root bound must stop the search
+        # after one node rather than exploring the 15 candidates.
+        self.assertEqual(1, minimality["search_steps"])
         self.assertTrue(result.suggestion["certified"])
 
     def test_branch_and_bound_finds_a_cover_greedy_misses(self):
@@ -344,6 +346,44 @@ class MinimumCover(unittest.TestCase):
         finally:
             sys.setrecursionlimit(limit)
         self.assertIsNone(cover)
+
+
+class NodeCounts(unittest.TestCase):
+    """Pin the search effort, not only the answer.
+
+    A pruning regression — a dropped bound, a missing seed, a lost tie-break —
+    still returns the right cover, so the node count is what makes it visible.
+    These counts are exact and independent of hash order because the search
+    orders its constraints by content. If a deliberate improvement changes them,
+    update the numbers here rather than loosening the assertion.
+    """
+
+    def cover(self, size, edges):
+        signatures = {
+            frozenset({frozenset({f"C{left}"}), frozenset({f"C{right}"})})
+            for left, right in edges
+        }
+        ordered = [SimpleNamespace(cid=f"C{index}") for index in range(1, size + 1)]
+        return _branch_and_bound(signatures, ordered, 50_000)
+
+    def test_star_seed_is_minimum_so_the_root_stops(self):
+        # One change clears every record: the seed is already minimum and the
+        # root bound must stop the search after a single node.
+        cover, steps = self.cover(8, [(1, index) for index in range(2, 9)])
+        self.assertEqual(["C1"], cover)
+        self.assertEqual(1, steps)
+
+    def test_path_of_six_examines_seven_nodes(self):
+        cover, steps = self.cover(6, [(1, 2), (2, 3), (3, 4), (4, 5), (5, 6)])
+        self.assertEqual(["C2", "C3", "C5"], cover)
+        self.assertEqual(7, steps)
+
+    def test_cycle_of_eight_examines_fifteen_nodes(self):
+        cover, steps = self.cover(
+            8, [(1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 7), (7, 8), (8, 1)]
+        )
+        self.assertEqual(["C2", "C4", "C6", "C8"], cover)
+        self.assertEqual(15, steps)
 
 
 class ExamplePrivacy(unittest.TestCase):

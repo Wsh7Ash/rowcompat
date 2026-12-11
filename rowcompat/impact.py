@@ -488,8 +488,16 @@ def _branch_and_bound(
             if not any(kept <= option for kept in minimal):
                 minimal.append(option)
         constraints.append(minimal)
+    # The third key makes the order total, so the search does not depend on the
+    # iteration order of the signature set (which varies with hash seeds).
     constraints.sort(
-        key=lambda options: (len(options), min(len(option) for option in options))
+        key=lambda options: (
+            len(options),
+            min(len(option) for option in options),
+            tuple(
+                sorted(tuple(sorted(position[cid] for cid in option)) for option in options)
+            ),
+        )
     )
 
     def greedy_seed() -> tuple[int, ...]:

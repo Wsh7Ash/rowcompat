@@ -161,7 +161,7 @@ rowcompat/
 ├── report.py   text, JSON and Markdown rendering
 └── cli.py      scan / diff / demo
 examples/orders/  a 12-row dataset with a 10-change migration
-tests/            127 tests
+tests/            130 tests
 ```
 
 Data flow: dataset → reader → validator pair → classification → per-record
@@ -179,7 +179,7 @@ bash scripts/demo.sh
 
 | Check | Result |
 |---|---|
-| Unit tests | **127 passed**, 0 failed |
+| Unit tests | **130 passed**, 0 failed |
 | `ruff check` | clean |
 | `demo` | exit 0, proposal certified |
 | Proposal minimality | 7 changes, proven (461 subsets examined) |

@@ -24,11 +24,12 @@ All notable changes to this project are documented here. The format follows
   to the lower change id, every relaxation is necessary, the exact-limit
   fallback is reported as unproven, and the claim appears in all three report
   formats (122 tests total, up from 109).
-- Five tests for the branch-and-bound path: a 15-candidate diff is proven, a
+- Eight tests for the branch-and-bound path: a 15-candidate diff is proven, a
   cover greedy misses is found, an exhausted budget falls back and reports
   `search-incomplete`, a search deeper than Python's recursion limit falls back
-  instead of crashing, and the report line counts search nodes (127 tests
-  total).
+  instead of crashing, the report line counts search nodes, and three fixed
+  instances pin the exact node counts so a pruning regression is visible (130
+  tests total).
 - Seven tests in `tests/test_report.py` covering the detail lines, the legend,
   the one-detail-line-per-change invariant, hidden values, format isolation and
   the no-changes case.

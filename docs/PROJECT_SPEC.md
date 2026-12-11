@@ -140,7 +140,7 @@ Python 3.11+ standard library only: `json`, `csv`, `re`, `copy`,
 
 ## 14. Definition of done
 
-- 127 tests pass; `compileall` exits 0; `ruff check` is clean.
+- 130 tests pass; `compileall` exits 0; `ruff check` is clean.
 - `demo` exits 0 with a certified proposal over 10 previously valid records.
 - Every documented number in the README is reproduced by a test.
 - Unsupported keywords are refused, with a test for each refusal path.

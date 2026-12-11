@@ -19,7 +19,7 @@ python -m rowcompat demo
 
 | Check | Result |
 |---|---|
-| Unit tests | **127 passed**, 0 failed |
+| Unit tests | **130 passed**, 0 failed |
 | `compileall` | exit 0 |
 | `ruff check` | clean, 0 findings |
 | `demo` | exit 0, proposal certified |
@@ -147,7 +147,7 @@ Two honest findings from building it:
   switches to branch-and-bound (below); if its node budget runs out the report
   says `not proven` with the lower bound.
 
-Six tests were added (122 total at that point; 127 after the branch-and-bound
+Six tests were added (122 total at that point; 130 after the branch-and-bound
 extension below): alternatives resolve to one change, ties resolve to the lower
 change id, every relaxation is necessary (drop one and a record fails again),
 the exact-limit fallback reports `not proven`, and the text/Markdown/JSON
@@ -184,10 +184,14 @@ subsets. The other two are random graphs, which are close to the worst case for
 this search; they show the ceiling rather than a typical result. On the bundled
 example the enumeration path is still used, so its output is unchanged.
 
-Five tests cover the new path: a 15-candidate diff is proven, a cover that
+Eight tests cover the new path: a 15-candidate diff is proven, a cover that
 greedy misses is found, an exhausted budget falls back and reports
 `search-incomplete`, a search deeper than Python's recursion limit falls back
-instead of crashing, and the report line counts search nodes.
+instead of crashing, the report line counts search nodes, and three fixed
+instances pin the exact node counts (1 for a star, 7 for a path of six, 15 for
+a cycle of eight) so a pruning regression that still returns the right cover is
+visible. The counts are stable across hash seeds because the search orders its
+constraints by content.
 
 ## Measured performance
 
