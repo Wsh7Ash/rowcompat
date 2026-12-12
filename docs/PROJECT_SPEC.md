@@ -68,12 +68,16 @@ is what this project implements.
 8. Exit `0`/`1`/`2` so a pipeline can gate on the result.
 9. Record the reviewed per-record outcome as a baseline, and gate a later run on
    breaks that are new since that baseline.
+10. Rebuild the proposal in the shape the proposed schema was written in
+    (`$defs` and `$ref`), verify the rebuild by expanding it again, and write it
+    out as a schema document.
 
 ## 7. Technical architecture
 
 - `schema.py` — subset guard, `Validator`, `inline_refs`, `json_equal`.
 - `diff.py` — `Change`, `diff_schemas`, `apply_revert`.
 - `impact.py` — `scan`, `ScanResult`, attribution, `_suggest`.
+- `refs.py` — `preserve`, `describe`, `render_document`.
 - `reader.py` — `read_records`, format detection, CSV coercion.
 - `report.py` — `render` for text, JSON and Markdown.
 - `cli.py` — `scan`, `diff`, `demo`, exit codes.
@@ -90,6 +94,7 @@ is what this project implements.
 | `scan` | Records plus two schemas to a complete `ScanResult` |
 | `_minimal_reverts` | The changes needed to clear one record |
 | `_suggest` | Minimum-cardinality relaxation plus certification |
+| `refs.preserve` | The proposal rebuilt with the original `$defs`/`$ref`, verified by expansion |
 | `read_records` | Text to records, line numbers and unreadable lines |
 
 ## 9. Data flow
@@ -142,10 +147,16 @@ Python 3.11+ standard library only: `json`, `csv`, `re`, `copy`,
 - Baseline tests: identity keys, byte-identical documents across runs, every
   refusal path (foreign document, malformed document, different schema pair,
   different identity), and the CLI exit codes with and without a baseline.
+- Reference-preservation tests: an unchanged use restored as a `$ref`, a
+  definition rewritten when every use agrees, a use left inline when the
+  definition is shared and relaxed at only one of them, removal of a keyword,
+  sibling keywords beside a `$ref`, a `definitions` container, byte-stability,
+  and a written document that accepts exactly the records the flat proposal
+  accepts.
 
 ## 14. Definition of done
 
-- 169 tests pass; `compileall` exits 0; `ruff check` is clean.
+- 187 tests pass; `compileall` exits 0; `ruff check` is clean.
 - `demo` exits 0 with a certified proposal over 10 previously valid records.
 - Every documented number in the README is reproduced by a test.
 - Unsupported keywords are refused, with a test for each refusal path.
@@ -153,8 +164,10 @@ Python 3.11+ standard library only: `json`, `csv`, `re`, `copy`,
 
 ## 15. Known limitations
 
-The supported subset; `$ref` inlining normalises the proposal; certification is
-dataset-relative; attribution is bounded to pairs; the relaxation is minimum
+The supported subset; `$ref` inlining normalises the analysis, so the preserved
+output is a reconstruction that is verified by expansion rather than a
+normalisation, and a definition relaxed at only some of its uses cannot stay
+shared; certification is dataset-relative; attribution is bounded to pairs; the relaxation is minimum
 over the measured sets, proven by enumeration up to 14 candidate changes and by
 branch-and-bound above that (unproven when its node budget runs out); CSV cannot
 express an empty string; the dataset is held in memory; `format` is asserted
@@ -166,5 +179,6 @@ than the schema proposal.
 
 - Sampling with a stable hash, so a large export can be gated on a
   representative subset reproducibly.
-- A JSON Schema output mode that preserves `$defs` instead of inlining.
+- A schema-diff against the preserved output, so an owner can see what the
+  proposal changes in their own tree's shape.
 - Adapters that read a schema from an OpenAPI document or a database catalog.

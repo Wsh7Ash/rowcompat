@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Order (v2, proposed)",
+  "type": "object",
+  "required": ["id", "email", "total", "currency", "phone"],
+  "additionalProperties": false,
+  "$defs": {
+    "Money": { "type": "number", "minimum": 0, "multipleOf": 0.01 },
+    "CurrencyCode": { "type": "string", "enum": ["USD", "EUR"] },
+    "PhoneNumber": { "type": "string", "pattern": "^\\+?[0-9]{7,15}$" }
+  },
+  "properties": {
+    "id": { "type": "string", "format": "uuid" },
+    "email": { "type": "string", "format": "email" },
+    "total": { "$ref": "#/$defs/Money" },
+    "currency": { "$ref": "#/$defs/CurrencyCode" },
+    "discount": { "type": "number", "maximum": 50 },
+    "phone": { "$ref": "#/$defs/PhoneNumber" },
+    "channel": { "type": "string", "enum": ["web", "api"] }
+  }
+}

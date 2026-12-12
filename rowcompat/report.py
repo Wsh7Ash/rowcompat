@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 
+from rowcompat import refs as refs_mod
 from rowcompat.impact import (
     CLASSIFICATIONS,
     INVALID_BOTH,
@@ -133,6 +134,9 @@ def render_text(
         minimum = _minimality_line(suggestion)
         if minimum is not None:
             lines.append("  minimum: " + minimum)
+        refs_info = suggestion.get("refs")
+        if refs_info:
+            lines.append("  schema form: " + refs_mod.describe(refs_info))
         if suggestion["relaxed"]:
             lines.append("  relaxed:")
             for item in suggestion["relaxed"]:
@@ -225,6 +229,10 @@ def render_markdown(
         if minimum is not None:
             lines.append("")
             lines.append("Minimum: " + minimum)
+        refs_info = suggestion.get("refs")
+        if refs_info:
+            lines.append("")
+            lines.append("Schema form: " + refs_mod.describe(refs_info))
         lines.append("")
         if suggestion["relaxed"]:
             for item in suggestion["relaxed"]:

@@ -21,6 +21,7 @@ rowcompat/
 ├── impact.py   classification, attribution, certified proposal
 ├── keys.py     record and schema identities
 ├── baseline.py accepted-outcome documents, comparability, comparison
+├── refs.py     the proposal rebuilt in the shape the schema was written in
 ├── reader.py   JSONL / JSON / CSV readers with type coercion
 ├── report.py   text, JSON, Markdown rendering
 └── cli.py      scan / diff / demo, exit codes
@@ -132,6 +133,26 @@ identity field, then classifies every key as new break, fixed, still breaking,
 added or gone. Keys that could not be formed are counted as `unkeyed` rather
 than dropped, because a silently dropped record is a silently unmonitored one.
 
+### `refs.py`
+
+The analysis runs on the inlined schema, because a revert has to be applied to a
+finite tree. The artifact should not be that tree: an owner merges it into a
+schema that keeps its definitions. `refs.preserve` walks the *written* document,
+records every `$ref` with the node it expands to, and puts references back:
+
+- uses the proposal left alone are restored exactly, including keywords written
+  beside the reference;
+- when every use of a definition was relaxed to the same constraint, the
+  definition is rewritten and the uses stay references;
+- when a definition is used more than once and only some uses were relaxed, those
+  uses stay expanded. A `$ref` with a relaxed keyword beside it is the
+  intersection of the definition and the keyword, not a replacement, so the
+  shorter document would mean something else.
+
+The result is expanded again and compared with the proposal; if they differ, the
+flat proposal is returned with a reason. `describe` turns that record into the
+line the report prints, and `render_document` gives a stable text form.
+
 ### `reader.py`
 
 Format detection: a leading `[` is a JSON array; a leading `{` is JSON Lines
@@ -161,6 +182,9 @@ same input are byte-identical. Values are omitted from examples unless
 - A baseline is byte-identical across two runs of the same input.
 - A baseline comparison refuses a different schema pair or identity instead of
   reporting zeros.
+- A preserved schema document expands back to the proposal it came from, or the
+  preserve step reports why it could not.
+- A written schema accepts exactly the records its flat twin accepts.
 
 ## Complexity
 

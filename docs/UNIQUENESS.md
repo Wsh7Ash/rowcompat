@@ -57,6 +57,14 @@ values. Only the data can decide, and only the diff can explain.
    across either, and reports new breaks, fixed breaks, added and gone records
    rather than a single boolean.
 
+7. **The artifact keeps the author's shape.** Every tool that analyses a schema
+   with `$ref` inlines it internally, and most then hand back the flattened
+   tree. This one puts the definitions and references back: a definition relaxed
+   the same way at all of its uses is rewritten in place, a use that was not
+   relaxed is restored exactly, and a use that cannot be shared faithfully stays
+   expanded and is counted. The rebuild is verified by expanding it again, so
+   "preserved" is measured rather than claimed.
+
 ## Honest limits of the claim
 
 - This is an assembly of known techniques (structural diff, revert-and-retest,
@@ -66,6 +74,10 @@ values. Only the data can decide, and only the diff can explain.
 - The comparison above is from documentation. A tool that does record-level
   impact analysis under a different name may exist; the search performed for
   this project did not find one, which is weaker than proving none exists.
+- The preserved output is a reconstruction. A shared definition relaxed at only
+  some of its uses cannot be expressed as a local override — a `$ref` with a
+  keyword beside it is an intersection — so those uses are emitted expanded, and
+  the report says how many.
 - Certification is only as good as the dataset. A constraint that no row
   exercises is invisible to this analysis, and the tool cannot tell the
   difference between "safe" and "untested".

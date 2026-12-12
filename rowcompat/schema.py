@@ -563,6 +563,15 @@ def inline_refs(schema: Any) -> Any:
     return _inline(schema, schema, ())
 
 
+def expand_refs(node: Any, root: Any) -> Any:
+    """Return ``node`` with its local ``$ref`` expanded against ``root``.
+
+    The same machinery as :func:`inline_refs`, exposed for a caller that holds
+    one subschema and the document it must be resolved against.
+    """
+    return _inline(node, root, ())
+
+
 def _inline(node: Any, root: Any, seen: tuple[str, ...]) -> Any:
     if isinstance(node, bool):
         return node

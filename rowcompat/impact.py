@@ -15,6 +15,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from rowcompat import refs as refs_mod
 from rowcompat.diff import Change, apply_revert, diff_schemas
 from rowcompat.keys import record_digest_key, record_id_key
 from rowcompat.schema import (
@@ -125,6 +126,7 @@ def scan(
     id_field: str | None = None,
     max_examples: int = 3,
     suggest_fix: bool = True,
+    schema_refs: str = "inline",
     show_values: bool = False,
     unreadable: Sequence[dict] | None = None,
     total_lines: int | None = None,
@@ -132,6 +134,8 @@ def scan(
     """Compare every record against both schemas and explain the difference."""
     check_schema(from_schema)
     check_schema(to_schema)
+    if schema_refs not in refs_mod.SCHEMA_FORMS:
+        raise ValueError(f"unknown schema form {schema_refs!r}")
 
     old_validator = _validator_for(from_schema)
     new_validator = _validator_for(to_schema)
@@ -207,6 +211,12 @@ def scan(
     suggestion = None
     if suggest_fix and counts[VALID_OLD_ONLY]:
         suggestion = _suggest(new_norm, old_pass_records, candidates, by_id)
+        if schema_refs == "preserve":
+            # The proposal is computed on the inlined schema; the preserved form
+            # is a separate reconstruction that verifies itself, so a caller
+            # can trust `refs.preserved` rather than the request flag.
+            document, refs_info = refs_mod.preserve(suggestion["schema"], to_schema)
+            suggestion = dict(suggestion, schema=document, refs=refs_info)
 
     read = sum(counts.values())
     return ScanResult(

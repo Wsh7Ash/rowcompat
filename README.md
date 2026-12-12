@@ -91,6 +91,7 @@ python -m rowcompat scan --data records.jsonl --from schema-v1.json --to schema-
 python -m rowcompat scan --data records.csv --from old.json --to new.json --report json
 python -m rowcompat scan --data records.jsonl --from old.json --to new.json --id-field id --write-baseline accepted.json
 python -m rowcompat scan --data records.jsonl --from old.json --to new.json --id-field id --baseline accepted.json
+python -m rowcompat scan --data records.jsonl --from old.json --to new.json --schema-refs preserve --write-schema proposed.json
 python -m rowcompat diff --from schema-v1.json --to schema-v2.json
 python -m rowcompat demo
 ```
@@ -108,6 +109,8 @@ python -m rowcompat demo
 | `--max-examples` | How many breaking records to show (default 3) |
 | `--fail-on` | `breaking` (default), `tightening`, `never` |
 | `--no-suggest-fix` | Skip the compatibility-preserving proposal |
+| `--schema-refs` | Shape of the proposal: `inline` (default) or `preserve` |
+| `--write-schema` | Write the proposal to a file as a JSON Schema document |
 | `--show-values` | Include failing values in examples (off by default) |
 | `--allow-unreadable` | Report unreadable lines instead of failing the run |
 | `--write-baseline` | Record this run's per-record outcome as the accepted baseline |
@@ -119,7 +122,7 @@ Exit codes are part of the contract, so a CI job can gate on them:
 |---|---|
 | `0` | No blocking finding, or the gate was disabled |
 | `1` | Breaking records, or any tightening change with `--fail-on tightening` |
-| `2` | The input could not be read, the schema is outside the supported subset, or a baseline is not comparable with this run |
+| `2` | The input could not be read, the schema is outside the supported subset, a baseline is not comparable with this run, or a schema was requested that could not be built |
 
 With `--baseline`, `1` means a break that is **new** since the baseline; breaks
 that were already accepted no longer fail the run.
@@ -167,6 +170,36 @@ the proposal is right: relaxing a constraint is a product decision, and a
 dataset that happens to contain no `GBP` rows cannot show that dropping `GBP`
 from an enum is harmless. The report says so in its own output.
 
+## Keeping the schema's shape
+
+The analysis expands every `$ref`, because attribution re-validates a record
+against a modified schema and a shared definition cannot be modified at one use
+site alone. The *output* should not be an expanded blob, though: an owner
+merges it into a schema tree that keeps its definitions. `--schema-refs
+preserve` rebuilds the proposal in the shape `--to` was written in:
+
+```bash
+python -m rowcompat scan --data export.jsonl --from old.json --to new.json \
+  --schema-refs preserve --write-schema proposed.json
+```
+
+- A definition whose uses were all relaxed the same way is rewritten inside
+  `$defs`, and every use stays a `$ref` — what a person editing the tree would
+  do.
+- A use that was not relaxed is restored exactly, including any keyword written
+  beside the reference.
+- A definition relaxed at one of two uses cannot stay shared: a `$ref` plus a
+  relaxed keyword beside it is the *intersection* of the two, not a replacement.
+  That use stays expanded, and the count says so.
+
+The result is verified by expanding it again and comparing it with the
+proposal, so the report states what happened rather than what was requested. For
+the bundled example: `schema form: preserved: 3 definitions, 3 references, 2
+rewritten`. If the reconstruction is not exact, the flat proposal is written
+instead and the reason is printed.
+
+The default, `--schema-refs inline`, is unchanged and expands every reference.
+
 ## Supported schema subset
 
 `rowcompat` evaluates a documented subset of JSON Schema and **refuses** any
@@ -195,11 +228,12 @@ rowcompat/
 ├── impact.py   classification, causal attribution, certified proposal
 ├── keys.py     record and schema identities (id value or canonical digest)
 ├── baseline.py accepted-outcome documents, comparability, comparison
+├── refs.py     the proposal rebuilt in the shape the schema was written in
 ├── reader.py   JSONL / JSON / CSV readers with type coercion
 ├── report.py   text, JSON and Markdown rendering
 └── cli.py      scan / diff / demo
 examples/orders/  a 12-row dataset with a 10-change migration
-tests/            169 tests
+tests/            187 tests
 ```
 
 Data flow: dataset → reader → validator pair → classification → per-record
@@ -217,7 +251,7 @@ bash scripts/demo.sh
 
 | Check | Result |
 |---|---|
-| Unit tests | **169 passed**, 0 failed |
+| Unit tests | **187 passed**, 0 failed |
 | `ruff check` | clean |
 | `demo` | exit 0, proposal certified |
 | Baseline document | byte-identical across two runs |
@@ -241,10 +275,13 @@ one". Details and the defects found while building are in
   `patternProperties`, `propertyNames`, `contains`, `prefixItems`,
   `unevaluatedProperties`, remote `$ref` and recursive `$ref` are all
   unsupported.
-- **`$ref` is inlined.** The proposed schema is normalised: a `$defs` block that
-  was only reachable through inlined references is not reproduced as a
-  reference. The proposal is semantically equivalent for the supported subset,
-  not textually minimal.
+- **`$ref` is inlined by default.** Attribution needs the expansion, and the
+  default proposal is the expanded form: a `$defs` block reachable only through
+  references is not reproduced. `--schema-refs preserve` restores the shape
+  where it can do so exactly, and never when a shared definition was relaxed at
+  only some of its uses — a `$ref` plus a relaxed keyword is the intersection of
+  the two, not a replacement, so that use stays expanded and the report says so.
+  Either way the document is semantically equivalent for the supported subset.
 - **Certification is dataset-relative.** It proves compatibility with the rows
   you supplied, not with rows that do not exist yet.
 - **Attribution is bounded.** Single changes, then pairs, up to 14 candidate

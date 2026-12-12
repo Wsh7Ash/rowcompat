@@ -4,6 +4,38 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] — 2026-12-12
+
+### Added
+
+- `--schema-refs preserve` rebuilds the compatibility-preserving schema in the
+  shape the proposed schema was written in, instead of the fully expanded form
+  the analysis works on: a definition relaxed the same way at all of its uses is
+  rewritten in `$defs` and the uses stay `$ref`; a use that was not relaxed is
+  restored exactly, including keywords written beside the reference; a
+  definition relaxed at only some of its uses leaves those uses expanded,
+  because a `$ref` plus a relaxed keyword is an intersection, not a
+  replacement.
+- `--write-schema` writes the proposal as a JSON Schema document.
+- `refs.preserve` verifies its own result by expanding it again and comparing
+  with the proposal; when the reconstruction is not exact it returns the flat
+  proposal and a reason, and the report prints the reason rather than the mode
+  that was asked for.
+- `expand_refs` is exported, alongside `refs`, for callers holding one subschema
+  and the document it resolves against.
+- `examples/orders/schema-v2-refs.json`, a `$defs`/`$ref` spelling of the
+  bundled migration that expands to the same constraints.
+- 18 tests for the preserved form, its verification and the CLI surface (187
+  total).
+
+### Changed
+
+- The text and Markdown reports print the schema form in the proposal block
+  when one was requested; the JSON report carries it as `suggestion.refs`.
+- `--write-schema` with nothing to write (no breaking records, or
+  `--no-suggest-fix`) is an input error, exit 2, rather than an empty file.
+- Version 0.3.0.
+
 ## [0.2.0] — 2026-12-12
 
 ### Added

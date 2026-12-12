@@ -2,8 +2,8 @@
 
 Observed on 2026-12-09 locally on Windows, Python 3.13.15, re-verified on
 2026-12-10 after the text-report readability change, re-verified again on
-2026-12-11 after the minimum-cardinality proposal change, and re-verified on
-2026-12-12 after the baseline mode. The GitHub Actions workflow runs the same
+2026-12-11 after the minimum-cardinality proposal change, re-verified on
+2026-12-12 after the baseline mode, and again after the preserved-schema form. The GitHub Actions workflow runs the same
 suite on Ubuntu with Python 3.11–3.13. Nothing here is projected.
 
 ## Commands
@@ -19,7 +19,7 @@ python -m rowcompat demo
 
 | Check | Result |
 |---|---|
-| Unit tests | **169 passed**, 0 failed |
+| Unit tests | **187 passed**, 0 failed |
 | `compileall` | exit 0 |
 | Baseline document | byte-identical across two runs |
 | Report with a baseline | byte-identical across two runs |
@@ -158,6 +158,46 @@ the 0.59 s.
   is not tracked by it.
 - `--fail-on tightening` stays absolute: it is a statement about the schema, not
   about the data, and a baseline does not soften it.
+
+## Preserved schema form (2026-12-12)
+
+The proposal is computed on the inlined schema. `--schema-refs preserve`
+rebuilds it in the shape `--to` was written in, and `--write-schema` writes the
+result.
+
+Observed on the bundled migration with `--to examples/orders/schema-v2-refs.json`
+(the same constraints as `schema-v2.json`, with `Money`, `CurrencyCode` and
+`PhoneNumber` moved into `$defs`):
+
+```text
+  certified: every record valid under the old schema is accepted (10 records)
+  minimum: 7 changes, proven (no smaller measured set covers every breaking record; 461 subsets examined)
+  schema form: preserved: 3 definitions, 3 references, 2 rewritten
+```
+
+| Check | Result |
+|---|---|
+| `$defs`/`$ref` spelling vs the flat spelling | same 12 records, same 8 of 10 breaking, same 10 changes, same 7 relaxed |
+| Written preserved document vs written flat document | accepts exactly the same records |
+| `Money` | rewritten: `multipleOf` dropped, `$ref` kept |
+| `CurrencyCode` | rewritten: `GBP` and `SAR` restored, `$ref` kept |
+| `PhoneNumber` | unchanged: the migration relaxed `required[phone]`, not the pattern |
+| Two builds of the same document | byte-identical |
+
+`left_inline` was 0 here, so the written document keeps `$defs` and three
+`$ref`s and nothing is expanded.
+
+### Limits of the preserved form
+
+- It is a reconstruction verified by expanding it again, not a normalisation of
+  the input.
+- A definition used twice and relaxed at only one use cannot stay shared: the
+  relaxed use is emitted expanded and counted, because `$ref` plus a relaxed
+  keyword beside it is the intersection of the two. The synthetic case asserts
+  `left_inline 1` for exactly this reason.
+- A `$ref` inside a definition is left where it is written, so if rewriting one
+  definition changes what another sees, the expansion check fails and the flat
+  document is returned with the reason instead of a wrong one.
 
 ## Text report readability (2026-12-10)
 

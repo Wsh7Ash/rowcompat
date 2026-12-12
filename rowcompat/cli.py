@@ -16,6 +16,7 @@ from pathlib import Path
 
 from rowcompat import __version__
 from rowcompat import baseline as baseline_mod
+from rowcompat import refs as refs_mod
 from rowcompat.diff import diff_schemas
 from rowcompat.impact import scan
 from rowcompat.reader import RecordError, read_records
@@ -68,6 +69,20 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-suggest-fix",
         action="store_true",
         help="skip the compatibility-preserving schema proposal",
+    )
+    scan_parser.add_argument(
+        "--schema-refs",
+        default="inline",
+        choices=refs_mod.SCHEMA_FORMS,
+        help=(
+            "shape of the proposed schema: inline expands every $ref, preserve keeps "
+            "$defs and $ref and verifies the result (default: inline)"
+        ),
+    )
+    scan_parser.add_argument(
+        "--write-schema",
+        default=None,
+        help="write the compatibility-preserving schema to a file",
     )
     scan_parser.add_argument(
         "--show-values",
@@ -160,10 +175,18 @@ def _scan(args: argparse.Namespace) -> int:
         id_field=args.id_field,
         max_examples=max(0, args.max_examples),
         suggest_fix=not args.no_suggest_fix,
+        schema_refs=args.schema_refs,
         show_values=args.show_values,
         unreadable=source.errors,
         total_lines=source.total_lines,
     )
+    if args.write_schema and result.suggestion is None:
+        print(
+            f"{PROG}: no compatibility-preserving schema was built, so there is nothing "
+            f"to write to {args.write_schema} (no breaking records, or --no-suggest-fix)",
+            file=sys.stderr,
+        )
+        return 2
     identity = baseline_mod.identity_for(args.id_field)
     regression = None
     if args.baseline:
@@ -179,6 +202,12 @@ def _scan(args: argparse.Namespace) -> int:
 
     output = render(result, args.report, show_values=args.show_values, regression=regression)
     _write(args.out, output)
+
+    if args.write_schema:
+        Path(args.write_schema).write_text(
+            refs_mod.render_document(result.suggestion["schema"]), encoding="utf-8"
+        )
+        print(f"wrote schema {args.write_schema}", file=sys.stderr)
 
     if args.write_baseline:
         document = baseline_mod.build(result, from_schema, to_schema, identity)
