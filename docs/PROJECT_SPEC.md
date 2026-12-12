@@ -66,6 +66,8 @@ is what this project implements.
 6. Propose a compatibility-preserving schema and certify it against the data.
 7. Render text, JSON or Markdown, with values hidden by default.
 8. Exit `0`/`1`/`2` so a pipeline can gate on the result.
+9. Record the reviewed per-record outcome as a baseline, and gate a later run on
+   breaks that are new since that baseline.
 
 ## 7. Technical architecture
 
@@ -137,10 +139,13 @@ Python 3.11+ standard library only: `json`, `csv`, `re`, `copy`,
 - Example tests pinning the documented numbers, so a change in behaviour cannot
   pass unnoticed.
 - A CSV/JSONL parity test, because the two readers must not disagree.
+- Baseline tests: identity keys, byte-identical documents across runs, every
+  refusal path (foreign document, malformed document, different schema pair,
+  different identity), and the CLI exit codes with and without a baseline.
 
 ## 14. Definition of done
 
-- 130 tests pass; `compileall` exits 0; `ruff check` is clean.
+- 169 tests pass; `compileall` exits 0; `ruff check` is clean.
 - `demo` exits 0 with a certified proposal over 10 previously valid records.
 - Every documented number in the README is reproduced by a test.
 - Unsupported keywords are refused, with a test for each refusal path.
@@ -153,11 +158,12 @@ dataset-relative; attribution is bounded to pairs; the relaxation is minimum
 over the measured sets, proven by enumeration up to 14 candidate changes and by
 branch-and-bound above that (unproven when its node budget runs out); CSV cannot
 express an empty string; the dataset is held in memory; `format` is asserted
-rather than annotation-only.
+rather than annotation-only; a baseline comparison is dataset-relative, a digest
+identity cannot follow an edited record, and the baseline stores outcomes rather
+than the schema proposal.
 
 ## 16. Future development opportunities
 
-- A `--baseline` mode that compares two datasets rather than two schemas.
 - Sampling with a stable hash, so a large export can be gated on a
   representative subset reproducibly.
 - A JSON Schema output mode that preserves `$defs` instead of inlining.

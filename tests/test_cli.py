@@ -204,7 +204,7 @@ class Metadata(unittest.TestCase):
     def test_version(self):
         code, out, _ = run(["--version"])
         self.assertEqual(0, code)
-        self.assertIn("rowcompat 0.1.0", out)
+        self.assertIn("rowcompat 0.2.0", out)
 
 
 if __name__ == "__main__":

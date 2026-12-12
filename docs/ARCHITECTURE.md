@@ -19,6 +19,8 @@ rowcompat/
 ├── schema.py   subset validator, subset guard, $ref inlining
 ├── diff.py     structural diff; Change carries (kind, direction, revert)
 ├── impact.py   classification, attribution, certified proposal
+├── keys.py     record and schema identities
+├── baseline.py accepted-outcome documents, comparability, comparison
 ├── reader.py   JSONL / JSON / CSV readers with type coercion
 ├── report.py   text, JSON, Markdown rendering
 └── cli.py      scan / diff / demo, exit codes
@@ -107,6 +109,29 @@ The proposal (`_suggest`) is a minimum-cardinality cover:
 `retained` is every candidate that was not relaxed — the tightenings that broke
 nothing in this dataset.
 
+### `keys.py` and `baseline.py`
+
+A baseline answers a different question from a scan: not "is this migration
+safe" but "did anything get worse since the state we accepted". It is therefore
+bound to the two things that make an outcome comparable — the schema pair and
+the record identity — and refuses to compare across either.
+
+`keys.py` defines both identities. An `id:` key is the canonical JSON of the
+`--id-field` value, which keeps a row recognisable when its other fields change.
+A `row:` key is the SHA-256 of the canonical record, which needs no configured
+field but cannot follow an edit. Both are computed once, inside `scan`, on the
+`RecordOutcome` objects that the counts are built from, so a key can never
+describe a different record than the one it counts.
+
+`baseline.build` writes the document: format tag, schema fingerprints, identity,
+counts and a sorted `outcomes` map. It contains no timestamp and no path, so the
+same scan produces byte-identical output and two baselines can be diffed.
+`baseline.read` validates the document. `baseline.compare` refuses (raises
+`BaselineError`, exit 2) on a different schema fingerprint, identity mode or
+identity field, then classifies every key as new break, fixed, still breaking,
+added or gone. Keys that could not be formed are counted as `unkeyed` rather
+than dropped, because a silently dropped record is a silently unmonitored one.
+
 ### `reader.py`
 
 Format detection: a leading `[` is a JSON array; a leading `{` is JSON Lines
@@ -133,6 +158,9 @@ same input are byte-identical. Values are omitted from examples unless
 - The same input produces the same report, including change ids.
 - An unsupported keyword raises instead of being ignored.
 - CSV and JSONL exports of the same rows produce the same counts.
+- A baseline is byte-identical across two runs of the same input.
+- A baseline comparison refuses a different schema pair or identity instead of
+  reporting zeros.
 
 ## Complexity
 

@@ -1,10 +1,10 @@
 # Results — rowcompat
 
 Observed on 2026-12-09 locally on Windows, Python 3.13.15, re-verified on
-2026-12-10 after the text-report readability change, and re-verified again on
-2026-12-11 after the minimum-cardinality proposal change. The GitHub Actions
-workflow runs the same suite on Ubuntu with Python 3.11–3.13. Nothing here is
-projected.
+2026-12-10 after the text-report readability change, re-verified again on
+2026-12-11 after the minimum-cardinality proposal change, and re-verified on
+2026-12-12 after the baseline mode. The GitHub Actions workflow runs the same
+suite on Ubuntu with Python 3.11–3.13. Nothing here is projected.
 
 ## Commands
 
@@ -19,8 +19,10 @@ python -m rowcompat demo
 
 | Check | Result |
 |---|---|
-| Unit tests | **130 passed**, 0 failed |
+| Unit tests | **169 passed**, 0 failed |
 | `compileall` | exit 0 |
+| Baseline document | byte-identical across two runs |
+| Report with a baseline | byte-identical across two runs |
 | `ruff check` | clean, 0 findings |
 | `demo` | exit 0, proposal certified |
 | Bundled dataset | 12 records, 0 unreadable |
@@ -102,6 +104,60 @@ Two records are valid under both schemas, so they are not breaking and are not
 attributed. `C7` (`phone.pattern`) and `C9` (`required[currency]`) are retained:
 every previously valid record already satisfies them, so relaxing them would
 give up a real tightening for nothing.
+
+## Baseline mode (2026-12-12)
+
+A gate that fails on every breaking record fails permanently once one record is
+known-bad, and the team then disables it. `--write-baseline` records the outcome
+an owner has reviewed; `--baseline` compares a later run against it.
+
+Observed, on the bundled example after recording a baseline and immediately
+re-running:
+
+```text
+BASELINE  compared with an accepted earlier scan
+  identity: id-field 'id'
+  accepted: 8 breaking of 12 records
+  current:  8 breaking of 12 records
+  new breaks 0, fixed 0, still breaking 8, added 0, gone 0, unkeyed 0
+  gate: no new breaking records since the baseline
+```
+
+| Check | Result |
+|---|---|
+| Baseline recorded, same data re-scanned | exit 0 with 8 accepted breaks (previously exit 1 on every run) |
+| One old-valid, new-invalid record appended | exit 1, `new breaks 1`, the new id printed |
+| Run against a tightened `schema-v2` | exit 2, `different to schema … record a new baseline` |
+| Baseline recorded with `--id-field id`, run without it | exit 2, `different record identity` |
+| Same scan twice | baseline and report byte-identical |
+| 5,001 records, 1 breaking, with baseline keys computed | 0.59 s |
+
+The 5,001-record figure uses a different record mix from the 1.34 s measurement
+above, so the two are not comparable; the digest of every record is included in
+the 0.59 s.
+
+### Defects found while building
+
+- The Markdown renderer did not accept the new `regression` argument, so every
+  `--report markdown` run with a baseline raised `TypeError`. Caught by the
+  existing report tests (`test_report.TextReportReadability`), not by
+  inspection; `render_markdown` gained the parameter it was being passed.
+- The first CLI tests used ids `"1"` and `"2"`, which the example schema rejects
+  as non-UUIDs, so both records were `invalid-both` and the gate correctly
+  reported no new break. The tests now use UUIDs and assert the classification,
+  not only the exit code — the same confusion the feature exists to prevent.
+
+### Limits of the baseline
+
+- It is dataset-relative in a new way: a record absent from the baseline that
+  arrives breaking counts as a new break. That is what a gate should surface,
+  but it means a partial export makes unrelated records look new.
+- A digest identity cannot follow an edited record; it reports one gone and one
+  added.
+- The baseline stores outcomes only, so a change to the compatibility proposal
+  is not tracked by it.
+- `--fail-on tightening` stays absolute: it is a statement about the schema, not
+  about the data, and a baseline does not soften it.
 
 ## Text report readability (2026-12-10)
 

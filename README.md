@@ -23,6 +23,7 @@ not, what is the smallest change that makes it safe?*
 | How many rows break? | Four-way classification: valid under both, valid today only (breaking), valid under the new schema only, invalid under both |
 | Why did this row break? | The change id, measured by re-validating the row with exactly that change reverted |
 | What would not break anything? | A minimum-cardinality proposed schema, certified by re-validating every previously valid row against it |
+| Did anything change since the last accepted run? | A baseline comparison: new breaks, fixed breaks, still breaking, records added and gone |
 
 ## How attribution works
 
@@ -88,6 +89,8 @@ The full output is in [`RESULTS.md`](RESULTS.md).
 ```bash
 python -m rowcompat scan --data records.jsonl --from schema-v1.json --to schema-v2.json
 python -m rowcompat scan --data records.csv --from old.json --to new.json --report json
+python -m rowcompat scan --data records.jsonl --from old.json --to new.json --id-field id --write-baseline accepted.json
+python -m rowcompat scan --data records.jsonl --from old.json --to new.json --id-field id --baseline accepted.json
 python -m rowcompat diff --from schema-v1.json --to schema-v2.json
 python -m rowcompat demo
 ```
@@ -107,6 +110,8 @@ python -m rowcompat demo
 | `--no-suggest-fix` | Skip the compatibility-preserving proposal |
 | `--show-values` | Include failing values in examples (off by default) |
 | `--allow-unreadable` | Report unreadable lines instead of failing the run |
+| `--write-baseline` | Record this run's per-record outcome as the accepted baseline |
+| `--baseline` | Compare against that record and gate on new breaks |
 
 Exit codes are part of the contract, so a CI job can gate on them:
 
@@ -114,13 +119,44 @@ Exit codes are part of the contract, so a CI job can gate on them:
 |---|---|
 | `0` | No blocking finding, or the gate was disabled |
 | `1` | Breaking records, or any tightening change with `--fail-on tightening` |
-| `2` | The input could not be read, or the schema is outside the supported subset |
+| `2` | The input could not be read, the schema is outside the supported subset, or a baseline is not comparable with this run |
+
+With `--baseline`, `1` means a break that is **new** since the baseline; breaks
+that were already accepted no longer fail the run.
 
 ## Values are hidden by default
 
 A migration review usually runs against a production export. Examples therefore
 report the line number, the failing keyword and path, and the change ids — not
 the values. `--show-values` opts in, and the report says which mode it used.
+
+## Gating on change, not on a count
+
+A pipeline that fails on `breaking` fails forever once one record is known-bad,
+and a team then disables it. `--write-baseline` records the outcome an owner has
+reviewed; a later run with `--baseline` fails only on a break that is new:
+
+```bash
+# Record the reviewed state
+python -m rowcompat scan --data export.jsonl --from old.json --to new.json \
+  --id-field id --write-baseline accepted.json --fail-on never
+
+# Later: fail only if something broke that was not broken when it was accepted
+python -m rowcompat scan --data export.jsonl --from old.json --to new.json \
+  --id-field id --baseline accepted.json
+```
+
+The comparison reports new breaks, fixed breaks, records still breaking, records
+added and records gone. It refuses (exit 2) when the baseline was recorded for a
+different schema pair or a different record identity, because a comparison
+across either would look meaningful and mean nothing. The baseline stores
+outcomes only — no values, no relaxations — and is byte-identical between runs,
+so two baselines can be diffed.
+
+Identity is either the `--id-field` value (a row stays recognisable when its
+other fields change) or a digest of the canonical record (needs no configured
+field, but an edited row then reads as one gone and one added). Records that
+lack the id field are counted as `unkeyed`, not as new breaks.
 
 ## What "certified" means, and what it does not
 
@@ -157,11 +193,13 @@ rowcompat/
 ├── schema.py   subset validator, subset guard, $ref inlining
 ├── diff.py     structural diff; every change carries its own revert
 ├── impact.py   classification, causal attribution, certified proposal
+├── keys.py     record and schema identities (id value or canonical digest)
+├── baseline.py accepted-outcome documents, comparability, comparison
 ├── reader.py   JSONL / JSON / CSV readers with type coercion
 ├── report.py   text, JSON and Markdown rendering
 └── cli.py      scan / diff / demo
 examples/orders/  a 12-row dataset with a 10-change migration
-tests/            130 tests
+tests/            169 tests
 ```
 
 Data flow: dataset → reader → validator pair → classification → per-record
@@ -179,9 +217,11 @@ bash scripts/demo.sh
 
 | Check | Result |
 |---|---|
-| Unit tests | **130 passed**, 0 failed |
+| Unit tests | **169 passed**, 0 failed |
 | `ruff check` | clean |
 | `demo` | exit 0, proposal certified |
+| Baseline document | byte-identical across two runs |
+| Baseline gate | 8 accepted breaks exit 0; one new break exits 1 |
 | Proposal minimality | 7 changes, proven (461 subsets examined) |
 | 5,001-record scan | 1.34 s |
 | 2,000 records all needing pair attribution | 15.1 s |

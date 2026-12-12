@@ -1,7 +1,8 @@
 """rowcompat: record-level compatibility analysis for JSON Schema changes."""
 
+from rowcompat import baseline
 from rowcompat.diff import Change, diff_schemas
-from rowcompat.impact import ScanResult, scan
+from rowcompat.impact import RecordOutcome, ScanResult, scan
 from rowcompat.schema import (
     SchemaError,
     Validator,
@@ -12,14 +13,16 @@ from rowcompat.schema import (
 
 __all__ = [
     "Change",
+    "RecordOutcome",
     "ScanResult",
     "SchemaError",
     "Validator",
     "Violation",
+    "baseline",
     "check_schema",
     "diff_schemas",
     "inline_refs",
     "scan",
 ]
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

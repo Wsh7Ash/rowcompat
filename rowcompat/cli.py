@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 from rowcompat import __version__
+from rowcompat import baseline as baseline_mod
 from rowcompat.diff import diff_schemas
 from rowcompat.impact import scan
 from rowcompat.reader import RecordError, read_records
@@ -78,6 +79,16 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="treat unreadable dataset lines as reported data instead of an input error",
     )
+    scan_parser.add_argument(
+        "--baseline",
+        default=None,
+        help="compare against a baseline written by --write-baseline and gate on new breaks",
+    )
+    scan_parser.add_argument(
+        "--write-baseline",
+        default=None,
+        help="record this run's outcome as the accepted baseline",
+    )
 
     diff_parser = subparsers.add_parser(
         "diff", help="show the structural change between two schemas without data"
@@ -104,7 +115,7 @@ def main(argv: list[str] | None = None) -> int:
             return _diff(args)
         if args.command == "demo":
             return _demo(args)
-    except (SchemaError, RecordError) as error:
+    except (SchemaError, RecordError, baseline_mod.BaselineError) as error:
         print(f"{PROG}: {error}", file=sys.stderr)
         return 2
     except OSError as error:
@@ -153,8 +164,28 @@ def _scan(args: argparse.Namespace) -> int:
         unreadable=source.errors,
         total_lines=source.total_lines,
     )
-    output = render(result, args.report, show_values=args.show_values)
+    identity = baseline_mod.identity_for(args.id_field)
+    regression = None
+    if args.baseline:
+        document = baseline_mod.read(_read_text(args.baseline), path=args.baseline)
+        regression = baseline_mod.compare(
+            document,
+            result,
+            identity=identity,
+            from_schema=from_schema,
+            to_schema=to_schema,
+            max_examples=max(0, args.max_examples),
+        )
+
+    output = render(result, args.report, show_values=args.show_values, regression=regression)
     _write(args.out, output)
+
+    if args.write_baseline:
+        document = baseline_mod.build(result, from_schema, to_schema, identity)
+        Path(args.write_baseline).write_text(
+            baseline_mod.render_document(document), encoding="utf-8"
+        )
+        print(f"wrote baseline {args.write_baseline}", file=sys.stderr)
 
     if args.fail_on == "never":
         return 0
@@ -162,8 +193,13 @@ def _scan(args: argparse.Namespace) -> int:
         change.direction == "tightening" for change in result.changes
     ):
         return 1
-    if args.fail_on == "breaking" and result.breaking > 0:
-        return 1
+    if args.fail_on == "breaking":
+        # With a baseline the gate is about change, not about the absolute
+        # count: an accepted break must not fail every future run, which is
+        # how a gate gets switched off.
+        if regression is not None:
+            return 1 if regression["counts"]["new_breaks"] else 0
+        return 1 if result.breaking > 0 else 0
     return 0
 
 

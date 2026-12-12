@@ -40,7 +40,9 @@ def verdict_line(result: ScanResult) -> str:
     )
 
 
-def render_text(result: ScanResult, *, show_values: bool = False) -> str:
+def render_text(
+    result: ScanResult, *, show_values: bool = False, regression: dict | None = None
+) -> str:
     lines: list[str] = []
     lines.append("rowcompat scan")
     lines.append(
@@ -52,6 +54,10 @@ def render_text(result: ScanResult, *, show_values: bool = False) -> str:
     for name in CLASSIFICATIONS:
         lines.append(f"  {_LABELS[name]:<48} {result.counts[name]:>6}")
     lines.append("")
+
+    if regression is not None:
+        lines.extend(_regression_text(regression))
+        lines.append("")
 
     if result.changes:
         lines.append(f"CHANGES ({len(result.changes)})")
@@ -142,7 +148,9 @@ def render_text(result: ScanResult, *, show_values: bool = False) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def render_markdown(result: ScanResult, *, show_values: bool = False) -> str:
+def render_markdown(
+    result: ScanResult, *, show_values: bool = False, regression: dict | None = None
+) -> str:
     lines: list[str] = []
     lines.append("# rowcompat report")
     lines.append("")
@@ -162,6 +170,9 @@ def render_markdown(result: ScanResult, *, show_values: bool = False) -> str:
     for name in CLASSIFICATIONS:
         lines.append(f"| {_LABELS[name]} | {result.counts[name]} |")
     lines.append("")
+    if regression is not None:
+        lines.extend(_regression_markdown(regression))
+        lines.append("")
     lines.append("## Changes")
     lines.append("")
     if result.changes:
@@ -226,18 +237,95 @@ def render_markdown(result: ScanResult, *, show_values: bool = False) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def render_json(result: ScanResult) -> str:
-    return json.dumps(result.as_dict(), indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+def render_json(result: ScanResult, *, regression: dict | None = None) -> str:
+    payload = result.as_dict()
+    if regression is not None:
+        payload["regression"] = regression
+    return json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
-def render(result: ScanResult, fmt: str, *, show_values: bool = False) -> str:
+def render(
+    result: ScanResult,
+    fmt: str,
+    *,
+    show_values: bool = False,
+    regression: dict | None = None,
+) -> str:
     if fmt == "text":
-        return render_text(result, show_values=show_values)
+        return render_text(result, show_values=show_values, regression=regression)
     if fmt == "markdown":
-        return render_markdown(result, show_values=show_values)
+        return render_markdown(result, show_values=show_values, regression=regression)
     if fmt == "json":
-        return render_json(result)
+        return render_json(result, regression=regression)
     raise ValueError(f"unknown report format {fmt!r}")
+
+
+def _regression_gate(regression: dict) -> str:
+    new = regression["counts"]["new_breaks"]
+    if new == 0:
+        return "no new breaking records since the baseline"
+    noun = "record" if new == 1 else "records"
+    return f"{new} new breaking {noun} since the baseline"
+
+
+def _regression_text(regression: dict) -> list[str]:
+    identity = regression["identity"]
+    described = (
+        f"id-field {identity['field']!r}" if identity["mode"] == "id-field" else "record digest"
+    )
+    counts = regression["counts"]
+    accepted = regression["baseline"]
+    current = regression["current"]
+    lines = ["BASELINE  compared with an accepted earlier scan"]
+    lines.append(f"  identity: {described}")
+    lines.append(
+        f"  accepted: {_count(accepted['breaking'])} breaking of {_count(accepted['records'])} records"
+    )
+    lines.append(
+        f"  current:  {current['breaking']} breaking of {current['records']} records"
+    )
+    lines.append(
+        "  "
+        f"new breaks {counts['new_breaks']}, fixed {counts['fixed_breaks']}, "
+        f"still breaking {counts['still_breaking']}, added {counts['added']}, "
+        f"gone {counts['gone']}, unkeyed {counts['unkeyed']}"
+    )
+    lines.append("  gate: " + _regression_gate(regression))
+    if regression["new_break_examples"]:
+        lines.append("  new breaks:")
+        for entry in regression["new_break_examples"]:
+            identifier = f" id={entry['id']}" if "id" in entry else ""
+            lines.append(f"    line {entry.get('line', '?')}{identifier}")
+    if counts["unkeyed"]:
+        lines.append(
+            "  note: records without the identity field cannot be compared and are "
+            "counted as unkeyed, not as new"
+        )
+    return lines
+
+
+def _regression_markdown(regression: dict) -> list[str]:
+    identity = regression["identity"]
+    described = (
+        f"`{identity['field']}`" if identity["mode"] == "id-field" else "record digest"
+    )
+    counts = regression["counts"]
+    lines = ["## Baseline comparison", ""]
+    lines.append(f"Identity: {described}. **{_regression_gate(regression).capitalize()}.**")
+    lines.append("")
+    lines.append("| Measure | Value |")
+    lines.append("| --- | ---: |")
+    lines.append(f"| New breaks | {counts['new_breaks']} |")
+    lines.append(f"| Fixed since baseline | {counts['fixed_breaks']} |")
+    lines.append(f"| Still breaking | {counts['still_breaking']} |")
+    lines.append(f"| Records added | {counts['added']} |")
+    lines.append(f"| Records gone | {counts['gone']} |")
+    lines.append(f"| Records without identity | {counts['unkeyed']} |")
+    return lines
+
+
+def _count(value: object) -> str:
+    return "unknown" if value is None else str(value)
 
 
 _REASON_TEXT = {

@@ -50,6 +50,12 @@ values. Only the data can decide, and only the diff can explain.
    answer, which is the worst possible output for a release gate.
 5. **It is safe to paste into a ticket.** Values are hidden by default; the
    report carries line numbers, keywords, paths and change ids.
+6. **The gate can be about change.** Acceptance snapshots are a familiar idea
+   (lockfiles, golden files, approval tests), but a snapshot of a *compatibility
+   verdict* has to be bound to the schema pair and the record identity, or the
+   comparison is meaningless. `--baseline` records those, refuses to compare
+   across either, and reports new breaks, fixed breaks, added and gone records
+   rather than a single boolean.
 
 ## Honest limits of the claim
 

@@ -12,10 +12,11 @@ import copy
 import itertools
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from rowcompat.diff import Change, apply_revert, diff_schemas
+from rowcompat.keys import record_digest_key, record_id_key
 from rowcompat.schema import (
     SchemaError,
     Validator,
@@ -63,6 +64,21 @@ class _Cover:
     method: str
 
 
+@dataclass(frozen=True)
+class RecordOutcome:
+    """One record's classification, plus the keys a baseline can recognise it by.
+
+    Both identities are computed once, here, rather than by re-reading the
+    dataset in the baseline writer: the keys must describe exactly the records
+    the counts describe, and a second pass could disagree with the first.
+    """
+
+    line: int
+    classification: str
+    id_key: str | None
+    digest_key: str
+
+
 @dataclass
 class ScanResult:
     total_records: int
@@ -76,6 +92,7 @@ class ScanResult:
     suggestion: dict | None
     old_valid: int
     new_valid: int
+    outcomes: list[RecordOutcome] = field(default_factory=list)
 
     @property
     def breaking(self) -> int:
@@ -143,14 +160,28 @@ def scan(
     }
     methods: Counter[str] = Counter()
 
+    outcomes: list[RecordOutcome] = []
     for line, record in records:
         old_ok = old_validator.is_valid(record)
         new_ok = new_validator.is_valid(record)
         if old_ok and new_ok:
-            counts[VALID_BOTH] += 1
-            old_pass_records.append((line, record))
+            classification = VALID_BOTH
         elif old_ok:
-            counts[VALID_OLD_ONLY] += 1
+            classification = VALID_OLD_ONLY
+        elif new_ok:
+            classification = VALID_NEW_ONLY
+        else:
+            classification = INVALID_BOTH
+        counts[classification] += 1
+        outcomes.append(
+            RecordOutcome(
+                line=line,
+                classification=classification,
+                id_key=record_id_key(record, id_field),
+                digest_key=record_digest_key(record),
+            )
+        )
+        if classification == VALID_OLD_ONLY:
             old_pass_records.append((line, record))
             cause = _attribute(record, candidates, single_revert, pair_revert)
             methods[cause.method] += 1
@@ -170,10 +201,8 @@ def scan(
                         show_values,
                     )
                 )
-        elif new_ok:
-            counts[VALID_NEW_ONLY] += 1
-        else:
-            counts[INVALID_BOTH] += 1
+        elif classification == VALID_BOTH:
+            old_pass_records.append((line, record))
 
     suggestion = None
     if suggest_fix and counts[VALID_OLD_ONLY]:
@@ -192,6 +221,7 @@ def scan(
         suggestion=suggestion,
         old_valid=counts[VALID_BOTH] + counts[VALID_OLD_ONLY],
         new_valid=counts[VALID_BOTH] + counts[VALID_NEW_ONLY],
+        outcomes=outcomes,
     )
 
 

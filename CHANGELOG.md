@@ -4,6 +4,34 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] — 2026-12-12
+
+### Added
+
+- `--write-baseline` records this run's per-record outcome in a document bound
+  to the schema pair (SHA-256 of each canonical schema) and to the record
+  identity used.
+- `--baseline` compares the current run against that record and reports new
+  breaks, fixed breaks, still breaking, records added and records gone. With
+  `--fail-on breaking` the gate then fails on a *new* break, so a reviewed break
+  stops failing every future run.
+- Two identities: the `--id-field` value, which survives edits to other fields,
+  or a digest of the canonical record, which needs no configuration. The
+  document names which one it used, and a comparison across two different
+  identities is refused.
+- The comparison refuses — exit 2, with the mismatch named — when the schema
+  pair, identity mode or identity field differ from the baseline.
+- `RecordOutcome` and `baseline` are exported from the package.
+- 39 tests for keys, baseline build/read/compare and the CLI gate (169 total).
+
+### Changed
+
+- `scan` records one `RecordOutcome` per classified record, so the counts and
+  the baseline keys always describe the same records.
+- `render` accepts an optional regression block; the text, Markdown and JSON
+  reports state the gate, and the JSON report keeps its absolute counts.
+- Version 0.2.0.
+
 ## [Unreleased]
 
 ### Changed
@@ -81,4 +109,5 @@ First release.
   changes at once contributed no vote and the proposal was wrongly reported as
   uncertified.
 
+[0.2.0]: https://github.com/Wsh7Ash/rowcompat/releases/tag/v0.2.0
 [0.1.0]: https://github.com/Wsh7Ash/rowcompat/releases/tag/v0.1.0
